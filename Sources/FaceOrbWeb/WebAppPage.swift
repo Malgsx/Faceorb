@@ -236,6 +236,7 @@ main{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
   <button data-tab="privacy"><span class="l">Privacy &amp; data</span><span class="s">Privacy</span></button>
   </div>
   <span class="spacer"></span>
+  <button id="installBtn" hidden>Install app</button>
   <button id="phoneBtn" hidden>Phone</button>
   <button id="cutBtn">Cutoffs</button>
   <button id="saveBtn">Save my photos</button>
@@ -780,6 +781,27 @@ for (const id of ["#auto", "#rev"]) $(id).oninput = () => {
   const cutoffs = cutoffLabels();
   clearTimeout(cutTimer);
   cutTimer = setTimeout(() => api("/api/thresholds", cutoffs).then(() => refresh()), 250);
+};
+
+// Persist the key locally so reopening a Home Screen PWA re-authenticates seamlessly if the cookie was cleared.
+try { localStorage.setItem("faceorb_token", "{{TOKEN}}"); } catch (e) {}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", e => {
+  e.preventDefault();
+  installPrompt = e;
+  $("#installBtn").hidden = false;
+});
+window.addEventListener("appinstalled", () => {
+  installPrompt = null;
+  $("#installBtn").hidden = true;
+});
+$("#installBtn").onclick = async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $("#installBtn").hidden = true;
 };
 
 // Stay in sync with the menu bar app (decisions made there show up here). A tab nobody is

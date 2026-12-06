@@ -140,9 +140,15 @@ public final class WebAPI: @unchecked Sendable {
     public func handle(_ req: HTTPServer.Request) async -> HTTPServer.Response {
         guard hostAllowed(req.headers["host"]) else { return .text("Forbidden host", status: 403) }
 
-        // Home-screen icons hold nothing private, and phones fetch them without the key.
+        // Home-screen icons and the offline service worker hold nothing private, and phones fetch them without the key.
         if req.method == "GET", let size = ["/icon-180.png": 180, "/icon-192.png": 192, "/icon-512.png": 512][req.path] {
             return HTTPServer.Response(headers: ["Content-Type": "image/png", "Cache-Control": "max-age=86400"], body: AppIcon.png(size: size))
+        }
+        if req.method == "GET" && req.path == "/sw.js" {
+            return HTTPServer.Response(
+                headers: ["Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache", "Service-Worker-Allowed": "/"],
+                body: Data(Self.serviceWorkerJS.utf8)
+            )
         }
 
         let cookieToken = req.headers["cookie"]?.split(separator: ";")
@@ -156,7 +162,7 @@ public final class WebAPI: @unchecked Sendable {
         if req.method == "GET" && req.path == "/" {
             // The manifest link carries the key, because browsers may fetch it without cookies.
             var r = HTTPServer.Response(headers: ["Content-Type": "text/html; charset=utf-8"], body: page)
-            r.headers["Set-Cookie"] = "faceorb=\(token); Path=/; HttpOnly; SameSite=Strict"
+            r.headers["Set-Cookie"] = "faceorb=\(token); Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict"
             r.headers["Cache-Control"] = "no-store"
             r.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"
             if req.query["t"] != nil {   // drop the token from the address bar
@@ -462,11 +468,52 @@ public final class WebAPI: @unchecked Sendable {
         }
     }
 
-    static let lockedPage = """
-    <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FaceOrb</title>
-    <body style="font:15px -apple-system,system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;color:#333">
-    <h2>FaceOrb is locked</h2><p>On your Mac, open the web app from the FaceOrb menu bar item (<b>Browser</b>). On a phone, scan the QR code under <b>Phone</b> in the menu bar dropdown. Those links carry a key that keeps other apps, devices and websites out.</p>
-    """
+    static let serviceWorkerJS = #"""
+    self.addEventListener("install", () => self.skipWaiting());
+    self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
+    self.addEventListener("fetch", e => {
+      if (e.request.mode !== "navigate") return;
+      e.respondWith(fetch(e.request).catch(() => new Response(
+        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>FaceOrb</title>' +
+        '<body style="margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;font:15px/1.5 -apple-system,system-ui,sans-serif;background:#141416;color:#f2f2f5">' +
+        '<div style="max-width:22rem;text-align:center"><h2 style="margin:0 0 8px">FaceOrb isn\u2019t reachable</h2>' +
+        '<p style="color:#9a9aa2;margin:0 0 18px">Make sure your Mac is awake, on the same Wi-Fi, and Phone access is turned on in FaceOrb.</p>' +
+        '<button onclick="location.reload()" style="font:inherit;font-weight:600;padding:10px 20px;border-radius:10px;border:0;background:#7d97ff;color:#fff;cursor:pointer">Retry</button></div></body>',
+        { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
+      )));
+    });
+    """#
+
+    static let lockedPage = #"""
+    <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>FaceOrb</title>
+    <body style="font:15px/1.5 -apple-system,system-ui,sans-serif;max-width:28rem;margin:12vh auto;padding:0 1.25rem;color:#333">
+    <h2>FaceOrb is locked</h2>
+    <p>On your Mac, open the web app from the FaceOrb menu bar item (<b>Browser</b>). On a phone, scan the QR code under <b>Phone</b> in the menu bar dropdown. Those links carry a key that keeps other apps, devices and websites out.</p>
+    <form id="u" style="display:flex;gap:8px;margin-top:1rem">
+      <input id="k" type="text" placeholder="Paste FaceOrb link or key" autocomplete="off" style="flex:1;padding:8px 10px;font:inherit;border:1px solid #ccc;border-radius:8px">
+      <button style="padding:8px 14px;font:inherit;font-weight:600;border:0;border-radius:8px;background:#3a5bd9;color:#fff;cursor:pointer">Unlock</button>
+    </form>
+    <script>
+    (function(){
+      try {
+        var saved = localStorage.getItem("faceorb_token");
+        if (saved && !location.search.includes("t=")) {
+          location.replace("/?t=" + encodeURIComponent(saved));
+          return;
+        }
+      } catch (e) {}
+      document.getElementById("u").onsubmit = function(e) {
+        e.preventDefault();
+        var v = document.getElementById("k").value.trim();
+        var m = v.match(/[?&]t=([^&#]+)/);
+        var key = m ? decodeURIComponent(m[1]) : v;
+        if (!key) return;
+        try { localStorage.setItem("faceorb_token", key); } catch (e) {}
+        location.replace("/?t=" + encodeURIComponent(key));
+      };
+    })();
+    </script>
+    """#
 }
 
 /// Library owner without macOS frameworks: serves an existing library and its photo files.

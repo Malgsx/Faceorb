@@ -291,6 +291,39 @@ final class WebAPITests: XCTestCase {
         XCTAssertEqual((state["counts"] as! [String: Int])["mine"], 1)
     }
 
+    func testPWAReopenCookieServiceWorkerAndUnlock() async throws {
+        let api = WebAPI(backend: HeadlessBackend(lib: Library()), token: "secret")
+        api.port = 4000
+        let host = ["host": "127.0.0.1:4000"]
+
+        // Login cookie must persist across PWA closes (Max-Age) while keeping SameSite=Strict.
+        let login = await api.handle(request("/", query: ["t": "secret"], headers: host))
+        XCTAssertEqual(login.status, 302)
+        let cookie = login.headers["Set-Cookie"] ?? ""
+        XCTAssertTrue(cookie.contains("Max-Age=31536000"))
+        XCTAssertTrue(cookie.contains("SameSite=Strict"))
+
+        // Service worker is served without auth for offline/asleep-Mac fallback and PWA installability.
+        let sw = await api.handle(request("/sw.js", headers: host))
+        XCTAssertEqual(sw.status, 200)
+        XCTAssertEqual(sw.headers["Content-Type"], "application/javascript; charset=utf-8")
+        XCTAssertTrue(String(decoding: sw.body, as: UTF8.self).contains("fetch"))
+
+        // Manifest points start_url at the tokenised login URL for standalone Home Screen launches.
+        let mf = await api.handle(request("/manifest.webmanifest", query: ["t": "secret"], headers: host))
+        XCTAssertEqual(mf.status, 200)
+        let mfJSON = try JSONSerialization.jsonObject(with: mf.body) as! [String: Any]
+        XCTAssertEqual(mfJSON["start_url"] as? String, "/?t=secret")
+        XCTAssertEqual(mfJSON["display"] as? String, "standalone")
+
+        // Locked page offers automatic localStorage unlock and a manual key form.
+        let locked = await api.handle(request("/", headers: host))
+        XCTAssertEqual(locked.status, 403)
+        let lockedHTML = String(decoding: locked.body, as: UTF8.self)
+        XCTAssertTrue(lockedHTML.contains("faceorb_token"))
+        XCTAssertTrue(lockedHTML.contains("Paste FaceOrb link or key"))
+    }
+
     func testDecideManyAndUndoMany() async throws {
         var lib = Library()
         lib.photos = ["a", "b", "c"].map { Photo(id: $0, name: "\($0).jpg", source: "t", localPath: "/nonexistent") }
