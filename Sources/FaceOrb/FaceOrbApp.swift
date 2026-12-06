@@ -1,6 +1,4 @@
 import AppKit
-import FaceOrbCore
-import SwiftUI
 
 /// Plain AppKit entry point. A SwiftUI `App` needs at least one scene, and with only a Settings
 /// scene SwiftUI opens that window whenever the app is activated without a visible window, which

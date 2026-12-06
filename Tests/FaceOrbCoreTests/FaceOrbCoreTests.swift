@@ -107,6 +107,35 @@ final class MatcherTests: XCTestCase {
         XCTAssertEqual(round.albumOrigins["pixieset:1"]?.link, "https://pixies.et/x")
     }
 
+    func testFaceSignaturesLoadPackedOrAsNumbers() throws {
+        // Signatures are saved as base64 Float32 bytes; libraries from earlier builds hold arrays of numbers.
+        let sig: [Float] = [0.25, -0.5, 1, 0]
+        var bytes = Data()
+        for f in sig { withUnsafeBytes(of: f.bitPattern.littleEndian) { bytes.append(contentsOf: $0) } }
+        func face(_ id: String, _ signature: String) -> String {
+            #"{"id":"\#(id)","photoID":"p","box":{"x":0,"y":0,"width":0.1,"height":0.1}\#(signature)}"#
+        }
+        let json = "{\"faces\":[" + [
+            face("packed", #","signature":"\#(bytes.base64EncodedString())""#),
+            face("legacy", #","signature":[0.25,-0.5,1,0]"#),
+            face("null", #","signature":null"#),
+            face("none", ""),
+        ].joined(separator: ",") + "]}"
+        let lib = try JSONDecoder().decode(Library.self, from: Data(json.utf8))
+        XCTAssertEqual(lib.faces.map(\.id), ["packed", "legacy", "null", "none"])
+        XCTAssertEqual(lib.faces.map(\.signature), [sig, sig, nil, nil])
+
+        // Saved again, both are packed, and read back the same.
+        let saved = try JSONEncoder().encode(lib)
+        let faces = (try JSONSerialization.jsonObject(with: saved) as! [String: Any])["faces"] as! [[String: Any]]
+        XCTAssertEqual(faces.map { $0["signature"] as? String }, [bytes.base64EncodedString(), bytes.base64EncodedString(), nil, nil])
+        XCTAssertEqual(try JSONDecoder().decode(Library.self, from: saved).faces, lib.faces)
+
+        // A packed signature that isn't whole Float32 values is an error, not a silently shorter signature.
+        let broken = "{\"faces\":[" + face("bad", #","signature":"AAAA""#) + "]}"
+        XCTAssertThrowsError(try JSONDecoder().decode(Library.self, from: Data(broken.utf8)))
+    }
+
     func testDecideMany() {
         var lib = library()
         lib.settings.autoThreshold = 0.8
@@ -339,11 +368,12 @@ final class WebAPITests: XCTestCase {
         let state = try JSONSerialization.jsonObject(with: r.body) as! [String: Any]
         let photos = state["photos"] as! [[String: Any]]
         XCTAssertEqual(photos.compactMap { $0["name"] as? String }.sorted(), ["IMG_1.jpg", "IMG_2.png", "IMG_9.jpg"])
-        XCTAssertEqual(Set(photos.compactMap { $0["album"] as? String }), ["Beach day"])
         // Copies live in FaceOrb's own album folder, which "remove album" deletes.
         let folder = LibraryStore(root: root).albumFolder(for: Uploads.source(batch: "b1"))
         let lib = LibraryStore(root: root).load()
         XCTAssertEqual(lib.photos.count, 3)
+        XCTAssertEqual(Set(lib.photos.map(\.source)), [Uploads.source(batch: "b1")], "one album for the whole batch")
+        XCTAssertEqual(lib.albums, [Uploads.source(batch: "b1"): "Beach day"])
         for p in lib.photos {
             // Compared resolved, because macOS reports the temp folder as both /var and /private/var.
             XCTAssertTrue(URL(fileURLWithPath: p.localPath).resolvingSymlinksInPath().path
@@ -564,8 +594,7 @@ final class ReviewRegressionTests: XCTestCase {
         func photo(_ id: Int64, _ path: String) -> PixiesetClient.RemotePhoto {
             PixiesetClient.RemotePhoto(id: id, name: "\(id).jpg", pathXlarge: "http://127.0.0.1:\(port)/\(path)")
         }
-        let gallery = PixiesetClient.Gallery(title: "t", baseURL: URL(string: "http://127.0.0.1:\(port)/")!, collectionKey: "k",
-                                             collectionID: "1", photos: [photo(1, "ok.jpg"), photo(2, "gone.jpg"), photo(3, "error-page.jpg")])
+        let gallery = PixiesetClient.Gallery(title: "t", collectionID: "1", photos: [photo(1, "ok.jpg"), photo(2, "gone.jpg"), photo(3, "error-page.jpg")])
         let folder = tempDir()
         let photos = try await PixiesetClient().download(gallery, to: folder) { _, _ in }
         XCTAssertEqual(photos.map(\.name), ["1.jpg"])

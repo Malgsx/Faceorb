@@ -38,18 +38,40 @@ public enum ImageExporter {
         let tmp = dest.deletingLastPathComponent().appendingPathComponent(".faceorb-\(UUID().uuidString).tmp")
         defer { try? FileManager.default.removeItem(at: tmp) }
 
-        let data = try encode(source, options: options, name: dest.lastPathComponent)
-        try data.write(to: tmp)
+        let name = dest.lastPathComponent
+        let expected: Int
+        if options.format == .original && options.maxPixel == nil {
+            expected = try copyData(source, to: tmp, name: name)
+        } else {
+            let data = try encode(source, options: options, name: name)
+            try data.write(to: tmp)
+            expected = data.count
+        }
         let written = (try? FileManager.default.attributesOfItem(atPath: tmp.path)[.size] as? NSNumber)?.intValue ?? -1
-        guard written == data.count else { throw ExportError.partial(dest.lastPathComponent) }
+        guard written == expected else { throw ExportError.partial(name) }
         try FileManager.default.moveItem(at: tmp, to: dest)
     }
 
-    static func encode(_ source: URL, options: ExportOptions, name: String) throws -> Data {
-        // Straight copy: same bytes, no extended attributes, nothing re-encoded.
-        if options.format == .original && options.maxPixel == nil {
-            do { return try Data(contentsOf: source) } catch { throw ExportError.unreadable(name) }
+    /// Straight copy: same bytes, no extended attributes, nothing re-encoded. The system copies
+    /// the file's data in chunks, so a large original is never held in memory. Returns its size.
+    private static func copyData(_ source: URL, to tmp: URL, name: String) throws -> Int {
+        if copyfile(source.path, tmp.path, nil, copyfile_flags_t(COPYFILE_DATA)) == 0 {
+            // Only the data is wanted: give the copy an ordinary new file's permissions, not the source's.
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: tmp.path)
+            if let size = (try? FileManager.default.attributesOfItem(atPath: source.path)[.size] as? NSNumber)?.intValue {
+                return size
+            }
         }
+        // Where that isn't possible, read and write the file the plain way.
+        let data: Data
+        do { data = try Data(contentsOf: source) } catch { throw ExportError.unreadable(name) }
+        try? FileManager.default.removeItem(at: tmp)
+        try data.write(to: tmp)
+        return data.count
+    }
+
+    /// Re-encodes (and resizes, when asked) a photo, keeping its metadata.
+    static func encode(_ source: URL, options: ExportOptions, name: String) throws -> Data {
         guard let src = CGImageSourceCreateWithURL(source as CFURL, nil), CGImageSourceGetCount(src) > 0 else {
             throw ExportError.unreadable(name)
         }

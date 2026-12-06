@@ -26,27 +26,17 @@ public enum Uploads {
     /// the same file twice keeps one copy.
     public static func save(file: URL, name: String, source: String, into folder: URL) throws -> [Photo] {
         let display = (name as NSString).lastPathComponent
-        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
-        let head = (try? FileHandle(forReadingFrom: file)).map { h -> Data in defer { try? h.close() }; return h.readData(ofLength: 16) } ?? Data()
+        let (size, head) = LinkImporter.sniff(file)
         let key = LinkImporter.hash("\(display)|\(size)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         if LinkImporter.isZip(head) {
             let dest = folder.appendingPathComponent(key, isDirectory: true)
             try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
-            // ditto stops at entries it can't write (a stray __MACOSX file, say) after unpacking the
-            // rest, so keep what it unpacked; only an empty result is an error.
-            let unzipError: Error?
-            do { try LinkImporter.unzip(file, into: dest); unzipError = nil } catch { unzipError = error }
-            let base = folder.standardizedFileURL.path
-            let photos = FolderImporter.scan(dest)
-                .filter { !$0.localPath.contains("/__MACOSX/") }
-                .map { p in
-                    let rel = String(p.localPath.dropFirst(base.count))
-                    return Photo(id: "\(source)\(rel)", name: p.name, source: source, localPath: p.localPath)
-                }
-            if photos.isEmpty { throw unzipError ?? UploadError.notAPhoto(display) }
-            return photos
+            // Keep what was unpacked even if some entries failed; only an empty result is an error.
+            let unpacked = LinkImporter.unpackPhotos(zip: file, into: dest, idsRelativeTo: folder, source: source)
+            if unpacked.photos.isEmpty { throw unpacked.error ?? UploadError.notAPhoto(display) }
+            return unpacked.photos
         }
         let ext = LinkImporter.imageExtension(for: head)
             ?? (FolderImporter.imageExtensions.contains((display as NSString).pathExtension.lowercased()) ? (display as NSString).pathExtension.lowercased() : nil)

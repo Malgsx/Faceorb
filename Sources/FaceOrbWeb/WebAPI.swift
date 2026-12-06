@@ -10,6 +10,14 @@ public protocol FaceOrbBackend: AnyObject, Sendable {
     /// Encoded image (data, MIME type) for a photo, long side at most `maxPixel`.
     func image(photoID: String, maxPixel: Int) async -> (Data, String)?
     func enrollSelfie(_ imageData: Data) async throws -> Bool
+    /// JPEG of one face: a square around its box (1.7 times the box's longer side, centred on it),
+    /// at most `maxPixel` wide. Nil when the backend can't crop images; the web app then shows the
+    /// whole photo and crops it in the browser.
+    func faceImage(photoID: String, faceID: String, maxPixel: Int) async -> Data?
+}
+
+public extension FaceOrbBackend {
+    func faceImage(photoID: String, faceID: String, maxPixel: Int) async -> Data? { nil }
 }
 
 public struct BackendSnapshot: Sendable {
@@ -71,11 +79,26 @@ public final class WebAPI: @unchecked Sendable {
     /// Accept requests addressed to this machine's network addresses (phone access).
     public var allowLAN = false
     /// Network addresses `allowLAN` accepts; replaceable in tests.
-    var lanAddresses: () -> [String] = HTTPServer.lanAddresses
+    var lanAddresses: () -> [String] = HTTPServer.lanAddresses {
+        didSet { lock.withLock { lanCache = nil } }
+    }
+
+    /// The page with the key filled in; the key never changes while the app runs.
+    private let page: Data
+    private let lock = NSLock()
+    // Guarded by `lock`:
+    private var lanCache: (at: TimeInterval, addresses: [String])?
+    private var diskCache: (at: TimeInterval, free: Int64?)?
+    private var stateCache: (fingerprint: Int, etag: String, body: Data)?
+    private var backendCropsFaces = false
+    /// How long network addresses and free disk space are reused, so polls and image requests
+    /// don't each walk the interfaces or ask the file system.
+    static let shortCacheSeconds: TimeInterval = 5
 
     public init(backend: FaceOrbBackend, token: String) {
         self.backend = backend
         self.token = token
+        self.page = Data(WebAppPage.html.replacingOccurrences(of: "{{TOKEN}}", with: token).utf8)
     }
 
     public static func makeToken() -> String {
@@ -88,19 +111,23 @@ public final class WebAPI: @unchecked Sendable {
 
     struct PhotoDTO: Encodable {
         var id: String, name: String, bucket: String, score: Float
-        var verdict: String?, bestFace: String?, bestBox: NormRect?, album: String
+        var verdict: String?, bestFace: String?, bestBox: NormRect?
     }
     struct StateDTO: Encodable {
         var busy: Bool, activity: String, fraction: Double?, error: String?
         var enrolled: Bool, counts: [String: Int]
         var settings: MatchSettings
         var stats: [String: Int]
-        var albums: [String: String]
+        /// Rounded down to 100 MB, so a poll doesn't change just because a few bytes were written.
         var freeDisk: Int64?
+        /// Less free space than saving safely needs (`DiskCheck.safetyMargin`).
+        var lowDisk: Bool
+        /// `/face` returns cropped faces; when false the page crops whole photos itself.
+        var faceCrops: Bool
         var phone: PhoneDTO?
         var photos: [PhotoDTO]
     }
-    struct FaceDTO: Encodable { var id: String; var box: NormRect; var hasSignature: Bool }
+    struct FaceDTO: Encodable { var id: String; var box: NormRect }
     struct PersonDTO: Encodable {
         var id: String, photoCount: Int, picked: Bool
         var photoID: String, box: NormRect
@@ -128,7 +155,7 @@ public final class WebAPI: @unchecked Sendable {
 
         if req.method == "GET" && req.path == "/" {
             // The manifest link carries the key, because browsers may fetch it without cookies.
-            var r = HTTPServer.Response.text(WebAppPage.html.replacingOccurrences(of: "{{TOKEN}}", with: token), type: "text/html; charset=utf-8")
+            var r = HTTPServer.Response(headers: ["Content-Type": "text/html; charset=utf-8"], body: page)
             r.headers["Set-Cookie"] = "faceorb=\(token); Path=/; HttpOnly; SameSite=Strict"
             r.headers["Cache-Control"] = "no-store"
             r.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"
@@ -161,12 +188,13 @@ public final class WebAPI: @unchecked Sendable {
             return HTTPServer.Response(headers: ["Content-Type": "application/manifest+json", "Cache-Control": "no-store"], body: data)
         case "/qr.png":
             guard let png = await backend.snapshot().phone?.qrPNG else { return .text("Phone access is off", status: 404) }
-            return HTTPServer.Response(headers: ["Content-Type": "image/png", "Cache-Control": "no-store"], body: png)
-        case "/api/state": return .json(await state())
+            // The page asks for /qr.png?u=<link>, so a new link is a new URL.
+            return HTTPServer.Response(headers: ["Content-Type": "image/png", "Cache-Control": "private, max-age=300"], body: png)
+        case "/api/state": return await stateResponse(req)
         case "/api/photo":
             guard let id = req.query["id"] else { return .text("id?", status: 400) }
             let lib = await backend.snapshot().lib
-            return .json(lib.faces.filter { $0.photoID == id }.map { FaceDTO(id: $0.id, box: $0.box, hasSignature: $0.signature != nil) })
+            return .json(lib.faces.filter { $0.photoID == id }.map { FaceDTO(id: $0.id, box: $0.box) })
         case "/api/people":
             let lib = await backend.snapshot().lib
             let picked = Set(lib.references.filter(\.positive).compactMap(\.faceID))
@@ -181,7 +209,16 @@ public final class WebAPI: @unchecked Sendable {
             guard let id = req.query["id"] else { return .text("id?", status: 400) }
             let px = min(max(Int(req.query["px"] ?? "") ?? 400, 64), 2400)
             guard let (data, type) = await backend.image(photoID: id, maxPixel: px) else { return .text("not found", status: 404) }
-            return HTTPServer.Response(headers: ["Content-Type": type, "Cache-Control": "private, max-age=3600"], body: data)
+            return Self.imageResponse(data, type: type, req)
+        case "/face":
+            guard let id = req.query["id"], let face = req.query["face"] else { return .text("id and face?", status: 400) }
+            let px = min(max(Int(req.query["px"] ?? "") ?? 128, 32), 512)
+            if let jpeg = await backend.faceImage(photoID: id, faceID: face, maxPixel: px) {
+                return Self.imageResponse(jpeg, type: "image/jpeg", req)
+            }
+            // No cropping here (headless): the whole photo, small.
+            guard let (data, type) = await backend.image(photoID: id, maxPixel: 600) else { return .text("not found", status: 404) }
+            return Self.imageResponse(data, type: type, req)
         case "/export.csv":
             let lib = await backend.snapshot().lib
             return HTTPServer.Response(headers: ["Content-Type": "text/csv; charset=utf-8",
@@ -195,21 +232,138 @@ public final class WebAPI: @unchecked Sendable {
     private func hostAllowed(_ host: String?) -> Bool {
         guard let host else { return false }
         if host == "127.0.0.1:\(port)" || host == "localhost:\(port)" || extraAllowedHosts.contains(host) { return true }
-        return allowLAN && lanAddresses().contains { host == "\($0):\(port)" }
+        return allowLAN && cachedLANAddresses().contains { host == "\($0):\(port)" }
     }
 
-    private func state() async -> StateDTO {
+    private func cachedLANAddresses() -> [String] {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let c = lock.withLock({ lanCache }), now - c.at < Self.shortCacheSeconds { return c.addresses }
+        let addresses = lanAddresses()
+        lock.withLock { lanCache = (now, addresses) }
+        return addresses
+    }
+
+    private func freeDisk() -> Int64? {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let c = lock.withLock({ diskCache }), now - c.at < Self.shortCacheSeconds { return c.free }
+        let free = DiskCheck.freeBytes(at: URL(fileURLWithPath: NSHomeDirectory()))
+        lock.withLock { diskCache = (now, free) }
+        return free
+    }
+
+    // MARK: Caching
+
+    /// An image the browser may keep for an hour and then revalidate by ETag.
+    private static func imageResponse(_ data: Data, type: String, _ req: HTTPServer.Request) -> HTTPServer.Response {
+        let etag = "\"\(String(contentHash(data), radix: 16))\""
+        let headers = ["Content-Type": type, "Cache-Control": "private, max-age=3600", "ETag": etag]
+        if matches(req.headers["if-none-match"], etag: etag) { return HTTPServer.Response(status: 304, headers: headers) }
+        return HTTPServer.Response(headers: headers, body: data)
+    }
+
+    /// `If-None-Match` may list several tags, weak (`W/`) ones included, or be `*`.
+    static func matches(_ ifNoneMatch: String?, etag: String) -> Bool {
+        guard let ifNoneMatch else { return false }
+        return ifNoneMatch.split(separator: ",").contains {
+            let tag = $0.trimmingCharacters(in: .whitespaces)
+            return tag == "*" || tag == etag || tag == "W/" + etag
+        }
+    }
+
+    /// FNV-1a over 8-byte words: quick, and the same after a restart, so browser caches stay valid.
+    static func contentHash(_ data: Data) -> UInt64 {
+        data.withUnsafeBytes { raw in
+            var h: UInt64 = 0xcbf29ce484222325 ^ UInt64(raw.count)
+            let prime: UInt64 = 0x100000001b3
+            var i = 0
+            while i + 8 <= raw.count {
+                h = (h ^ raw.loadUnaligned(fromByteOffset: i, as: UInt64.self)) &* prime
+                i += 8
+            }
+            while i < raw.count {
+                h = (h ^ UInt64(raw[i])) &* prime
+                i += 1
+            }
+            return h
+        }
+    }
+
+    // MARK: State
+
+    /// The page polls this every few seconds. Matching and encoding every photo is the expensive
+    /// part, so the response is kept until something the page shows changes, and a poll that
+    /// already has it gets a 304.
+    private func stateResponse(_ req: HTTPServer.Request) async -> HTTPServer.Response {
         let snap = await backend.snapshot()
+        let free = freeDisk()
+        let crops = await cropsFaces(snap.lib)
+        let fingerprint = Self.fingerprint(snap, free: free, crops: crops)
+        var cached = lock.withLock { stateCache }
+        if cached?.fingerprint != fingerprint {
+            let body = (try? JSONEncoder().encode(Self.state(snap, free: free, crops: crops))) ?? Data("{}".utf8)
+            // The tag covers the content too, so even a fingerprint collision can't make a browser keep old state.
+            let etag = "\"\(String(UInt(bitPattern: fingerprint), radix: 16))-\(String(Self.contentHash(body), radix: 16))\""
+            cached = (fingerprint, etag, body)
+            lock.withLock { stateCache = cached }
+        }
+        guard let cached else { return .text("error", status: 500) }
+        let headers = ["Content-Type": "application/json", "Cache-Control": "no-cache", "ETag": cached.etag]
+        if Self.matches(req.headers["if-none-match"], etag: cached.etag) { return HTTPServer.Response(status: 304, headers: headers) }
+        return HTTPServer.Response(headers: headers, body: cached.body)
+    }
+
+    /// Whether the backend can crop faces, learned by asking for one. Once it has, it always can.
+    private func cropsFaces(_ lib: Library) async -> Bool {
+        if lock.withLock({ backendCropsFaces }) { return true }
+        guard let face = lib.faces.first,
+              await backend.faceImage(photoID: face.photoID, faceID: face.id, maxPixel: 32) != nil else { return false }
+        lock.withLock { backendCropsFaces = true }
+        return true
+    }
+
+    private static let diskStep: Int64 = 100_000_000
+
+    /// Hashes everything `state` reads, so any change to a photo, face, reference, decision, cutoff,
+    /// setting, activity, phone link or disk warning gives a different value. Signatures are hashed
+    /// whole (never stored or sent): a rescan that changed one changes the scores.
+    static func fingerprint(_ snap: BackendSnapshot, free: Int64?, crops: Bool) -> Int {
+        var h = Hasher()
+        h.combine(snap.busy); h.combine(snap.activity); h.combine(snap.fraction); h.combine(snap.error)
+        h.combine(snap.phone != nil); h.combine(snap.phone?.url)
+        h.combine(free.map { $0 / diskStep }); h.combine(free.map { $0 < DiskCheck.safetyMargin }); h.combine(crops)
+        let lib = snap.lib
+        h.combine(lib.settings)
+        h.combine(lib.verdicts)
+        h.combine(lib.photos.count)
+        for p in lib.photos { h.combine(p.id); h.combine(p.name); h.combine(p.analyzed) }
+        func combine(_ signature: [Float]) {
+            h.combine(signature.count)
+            signature.withUnsafeBytes { h.combine(bytes: $0) }
+        }
+        h.combine(lib.faces.count)
+        for f in lib.faces {
+            h.combine(f.id); h.combine(f.photoID); h.combine(f.box)
+            if let s = f.signature { combine(s) } else { h.combine(-1) }
+        }
+        h.combine(lib.references.count)
+        for r in lib.references {
+            h.combine(r.positive); h.combine(r.origin); h.combine(r.faceID)
+            combine(r.signature)
+        }
+        return h.finalize()
+    }
+
+    private static func state(_ snap: BackendSnapshot, free: Int64?, crops: Bool) -> StateDTO {
         let lib = snap.lib
         let matches = Matcher.match(lib)
         var counts: [String: Int] = [:]
-        let boxes = Dictionary(uniqueKeysWithValues: lib.faces.map { ($0.id, $0.box) })
+        let boxes = Dictionary(lib.faces.map { ($0.id, $0.box) }, uniquingKeysWith: { first, _ in first })
         let photos: [PhotoDTO] = lib.photos.compactMap { p in
             guard let m = matches[p.id] else { return nil }
             counts[m.bucket.rawValue, default: 0] += 1
             return PhotoDTO(id: p.id, name: p.name, bucket: m.bucket.rawValue, score: m.score,
                             verdict: lib.verdicts[p.id]?.rawValue, bestFace: m.bestFaceID,
-                            bestBox: m.bestFaceID.flatMap { boxes[$0] }, album: lib.albums[p.source] ?? p.source)
+                            bestBox: m.bestFaceID.flatMap { boxes[$0] })
         }
         .sorted { $0.score > $1.score }
         let stats = [
@@ -221,8 +375,8 @@ public final class WebAPI: @unchecked Sendable {
         ]
         return StateDTO(busy: snap.busy, activity: snap.activity, fraction: snap.fraction, error: snap.error,
                         enrolled: lib.references.contains(where: \.positive), counts: counts, settings: lib.settings,
-                        stats: stats, albums: lib.albums,
-                        freeDisk: DiskCheck.freeBytes(at: URL(fileURLWithPath: NSHomeDirectory())),
+                        stats: stats, freeDisk: free.map { $0 / diskStep * diskStep },
+                        lowDisk: free.map { $0 < DiskCheck.safetyMargin } ?? false, faceCrops: crops,
                         phone: snap.phone.map { PhoneDTO(url: $0.url) }, photos: photos)
     }
 

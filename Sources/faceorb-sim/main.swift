@@ -12,8 +12,9 @@ import FaceOrbWeb
 struct RefFace: Decodable { var photo: String; var box: [Double]; var embedding: [Float] }
 
 let args = CommandLine.arguments
-guard args.count >= 3 else {
-    print("usage: faceorb-sim pixieset <url> | link <url> [dir] | match <faces.json> [cluster-index]")
+guard args.count >= 3, args[1] != "serve" || args.count >= 4 else {
+    print("usage: faceorb-sim pixieset <url> | link <url> [dir] | match <faces.json> [cluster-index]"
+          + " | serve <faces.json> <album-dir> [port]")
     exit(2)
 }
 
@@ -39,15 +40,9 @@ case "link":
     }
 
 case "match":
-    let raw = try JSONDecoder().decode([RefFace].self, from: Data(contentsOf: URL(fileURLWithPath: args[2])))
     var lib = Library()
-    var counts: [String: Int] = [:]
-    for f in raw {
-        let i = counts[f.photo, default: 0]; counts[f.photo] = i + 1
-        // Box only matters for cluster ordering here; scale is arbitrary.
-        lib.faces.append(Face(id: "\(f.photo)#\(i)", photoID: f.photo,
-                              box: NormRect(x: f.box[0], y: f.box[1], width: f.box[2], height: f.box[3]), signature: f.embedding))
-    }
+    // Box only matters for cluster ordering here; scale is arbitrary.
+    let raw = try loadFaces(args[2], into: &lib) { f in NormRect(x: f.box[0], y: f.box[1], width: f.box[2], height: f.box[3]) }
     let photoIDs = Set(raw.map(\.photo))
     lib.photos = photoIDs.sorted().map { Photo(id: $0, name: $0, source: "sim", localPath: $0) }
 
@@ -99,17 +94,14 @@ case "match":
     report("after forgetting")
 
 case "serve":
-    let raw = try JSONDecoder().decode([RefFace].self, from: Data(contentsOf: URL(fileURLWithPath: args[2])))
     let album = URL(fileURLWithPath: args[3])
     var lib = Library()
-    var counts: [String: Int] = [:]
-    for f in raw {
-        let i = counts[f.photo, default: 0]; counts[f.photo] = i + 1
-        // Reference boxes are in pixels of the 1600px copies; the app stores normalised boxes.
-        let size = imageSize(album.appendingPathComponent("\(f.photo).jpg")) ?? (1600, 1067)
-        lib.faces.append(Face(id: "\(f.photo)#\(i)", photoID: f.photo,
-                              box: NormRect(x: f.box[0] / size.0, y: f.box[1] / size.1, width: f.box[2] / size.0, height: f.box[3] / size.1),
-                              signature: f.embedding))
+    var sizes: [String: (Double, Double)] = [:]
+    // Reference boxes are in pixels of the 1600px copies; the app stores normalised boxes.
+    _ = try loadFaces(args[2], into: &lib) { f in
+        let size = sizes[f.photo] ?? imageSize(album.appendingPathComponent("\(f.photo).jpg")) ?? (1600, 1067)
+        sizes[f.photo] = size
+        return NormRect(x: f.box[0] / size.0, y: f.box[1] / size.1, width: f.box[2] / size.0, height: f.box[3] / size.1)
     }
     let files = (try FileManager.default.contentsOfDirectory(atPath: album.path)).filter { $0.hasSuffix(".jpg") }.sorted()
     lib.photos = files.map { name in
@@ -131,10 +123,30 @@ default:
     print("unknown command \(args[1])"); exit(2)
 }
 
+/// Reads faces.json and adds its faces to `lib` (ids "<photo>#<n>"), with boxes made by `box`.
+func loadFaces(_ path: String, into lib: inout Library, box: (RefFace) -> NormRect) throws -> [RefFace] {
+    let raw = try JSONDecoder().decode([RefFace].self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+    var counts: [String: Int] = [:]
+    for f in raw {
+        let i = counts[f.photo, default: 0]; counts[f.photo] = i + 1
+        lib.faces.append(Face(id: "\(f.photo)#\(i)", photoID: f.photo, box: box(f), signature: f.embedding))
+    }
+    return raw
+}
+
 /// Reads JPEG pixel size from the SOF marker (enough for the sample album; avoids an image library).
+/// The marker is near the start, so the first 64 KB usually does; the whole file is the fallback.
 func imageSize(_ url: URL) -> (Double, Double)? {
-    guard let d = try? Data(contentsOf: url) else { return nil }
-    let b = [UInt8](d)
+    let headLength = 64 * 1024
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    let head = handle.readData(ofLength: headLength)
+    try? handle.close()
+    if let size = jpegSize([UInt8](head)) { return size }
+    guard head.count == headLength, let whole = try? Data(contentsOf: url) else { return nil }
+    return jpegSize([UInt8](whole))
+}
+
+func jpegSize(_ b: [UInt8]) -> (Double, Double)? {
     var i = 2
     while i + 9 < b.count {
         guard b[i] == 0xFF else { i += 1; continue }

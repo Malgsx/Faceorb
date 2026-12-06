@@ -126,8 +126,9 @@ struct PhotoGrid: View {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 16, alignment: .top)], spacing: 20) {
                             ForEach(items, id: \.0.id) { photo, match in
-                                PhotoCell(photo: photo, match: match, bucket: bucket, selected: selection.contains(photo.id),
-                                          verdict: model.lib.verdicts[photo.id], showsCaption: true)
+                                PhotoCell(model: model, photo: photo, match: match, bucket: bucket,
+                                          selected: selection.contains(photo.id), showsCaption: true)
+                                    .equatable()
                                     .id(photo.id)
                                     .onTapGesture(count: 2) { detail = photo.id }
                                     .onTapGesture { click(photo.id, in: items); focused = true }
@@ -258,7 +259,7 @@ struct PhotoGrid: View {
         let ids = items.map(\.0.id)
         let chosen = ids.filter(selection.contains)
         guard let lastIdx = chosen.last.flatMap(ids.firstIndex(of:)) else { return }
-        if chosen.count == 1 { model.decide(chosen[0], verdict) } else { model.decide(chosen, verdict) }
+        model.decide(chosen, verdict)
         let remaining = Set(model.photos(in: bucket).map(\.0.id))
         select(ids[(lastIdx + 1)...].first(where: remaining.contains) ?? ids.last(where: remaining.contains))
     }
@@ -273,21 +274,48 @@ struct PhotoGrid: View {
 
 struct IDBox: Identifiable { var id: String }
 
-struct PhotoCell: View {
-    @EnvironmentObject var model: AppModel
+/// One photo in a grid. It takes what it shows as plain values and doesn't observe the model, so
+/// progress ticks during a scan (which redraw the grid around it) leave unchanged cells alone.
+struct PhotoCell: View, Equatable {
     var photo: Photo
     var match: PhotoMatch
     var bucket: Bucket
     var selected: Bool
     var verdict: Verdict?
+    /// Where the matched face is, for the close-up badge.
+    var faceBox: NormRect?
     var height: CGFloat = 150
     var showsCaption = false
+    var decide: (Verdict) -> Void
+    var undo: () -> Void
     @State private var image: NSImage?
     @State private var face: NSImage?
     @State private var loading = true
     @State private var hovering = false
 
     private let corner: CGFloat = 8
+
+    @MainActor init(model: AppModel, photo: Photo, match: PhotoMatch, bucket: Bucket, selected: Bool,
+                    height: CGFloat = 150, showsCaption: Bool = false) {
+        self.photo = photo
+        self.match = match
+        self.bucket = bucket
+        self.selected = selected
+        self.verdict = model.lib.verdicts[photo.id]
+        self.faceBox = model.bestFaceBox(match)
+        self.height = height
+        self.showsCaption = showsCaption
+        let id = photo.id
+        decide = { [weak model] in model?.decide(id, $0) }
+        undo = { [weak model] in model?.undo(id) }
+    }
+
+    /// Everything drawn, and not the actions: those only ever name the model and this photo's id.
+    nonisolated static func == (a: PhotoCell, b: PhotoCell) -> Bool {
+        a.photo == b.photo && a.match.score == b.match.score && a.match.bestFaceID == b.match.bestFaceID
+            && a.bucket == b.bucket && a.selected == b.selected && a.verdict == b.verdict && a.faceBox == b.faceBox
+            && a.height == b.height && a.showsCaption == b.showsCaption
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -310,8 +338,8 @@ struct PhotoCell: View {
             loading = true
             image = await ThumbnailCache.shared.thumbnail(path: photo.localPath)
             loading = false
-            if bucket != .others, let fid = match.bestFaceID, let f = model.face(fid) {
-                face = await ThumbnailCache.shared.face(path: photo.localPath, box: f.box)
+            if bucket != .others, let faceBox {
+                face = await ThumbnailCache.shared.face(path: photo.localPath, box: faceBox)
             }
         }
         .help(photo.name)
@@ -390,17 +418,17 @@ struct PhotoCell: View {
             Spacer()
             if hovering || selected {
                 if verdict != nil {
-                    Button { model.undo(photo.id) } label: { Image(systemName: "arrow.uturn.backward.circle.fill") }
+                    Button(action: undo) { Image(systemName: "arrow.uturn.backward.circle.fill") }
                         .help("Undo decision (U)")
                         .accessibilityLabel("Undo decision")
                 } else {
                     if bucket != .others {
-                        Button { model.decide(photo.id, .rejected) } label: { Image(systemName: "xmark.circle.fill") }
+                        Button { decide(.rejected) } label: { Image(systemName: "xmark.circle.fill") }
                             .help("Not me (R)")
                             .accessibilityLabel("Not me")
                     }
                     if bucket != .mine {
-                        Button { model.decide(photo.id, .approved) } label: { Image(systemName: "checkmark.circle.fill") }
+                        Button { decide(.approved) } label: { Image(systemName: "checkmark.circle.fill") }
                             .help("That's me (A)")
                             .accessibilityLabel("That's me")
                     }
@@ -423,7 +451,7 @@ struct ScoreBadge: View {
             switch verdict {
             case .approved: Label("You", systemImage: "checkmark")
             case .rejected: Label("Not you", systemImage: "xmark")
-            case nil: Text(score < 0 ? "no face" : "\(Int((max(score, 0) * 100).rounded()))%")
+            case nil: Text(score < 0 ? "no face" : "\(score.matchPercent)%")
             }
         }
         .font(.caption.weight(.semibold))
@@ -431,6 +459,11 @@ struct ScoreBadge: View {
         .background(.black.opacity(0.55), in: Capsule())
         .foregroundStyle(.white)
     }
+}
+
+extension Float {
+    /// A match score as the whole percentage shown to the user (never below 0).
+    var matchPercent: Int { Int((max(self, 0) * 100).rounded()) }
 }
 
 struct ThresholdMenu: View {
@@ -443,18 +476,38 @@ struct ThresholdMenu: View {
 
 struct CutoffControls: View {
     @EnvironmentObject var model: AppModel
+    /// Where the sliders are while one is being dragged. The labels follow it live; the photos are
+    /// re-sorted (and the library saved) once, when the drag ends.
+    @State private var draft: Draft?
+
+    private struct Draft: Equatable { var auto: Float, review: Float }
+
     var body: some View {
         let s = model.lib.settings
+        let auto = draft?.auto ?? s.autoThreshold
+        let review = min(draft?.review ?? s.reviewThreshold, auto)
         VStack(alignment: .leading, spacing: 10) {
-            Text("Auto-file as mine at \(Int(s.autoThreshold * 100))% or more")
-            Slider(value: Binding(get: { Double(s.autoThreshold) },
-                                  set: { model.setThresholds(auto: Float($0), review: s.reviewThreshold) }), in: 0.3...0.9)
-            Text("Ask me between \(Int(s.reviewThreshold * 100))% and \(Int(s.autoThreshold * 100))%")
-            Slider(value: Binding(get: { Double(s.reviewThreshold) },
-                                  set: { model.setThresholds(auto: s.autoThreshold, review: Float($0)) }), in: 0.15...max(0.15, Double(s.autoThreshold)))
+            Text("Auto-file as mine at \(Int(auto * 100))% or more")
+            Slider(value: Binding(get: { Double(auto) }, set: { draft = Draft(auto: Float($0), review: review) }),
+                   in: 0.3...0.9, onEditingChanged: { if !$0 { apply() } })
+            Text("Ask me between \(Int(review * 100))% and \(Int(auto * 100))%")
+            Slider(value: Binding(get: { Double(review) }, set: { draft = Draft(auto: auto, review: Float($0)) }),
+                   in: 0.15...max(0.15, Double(auto)), onEditingChanged: { if !$0 { apply() } })
             Text("Scores are how closely a face matches yours. 50% is a confident match for this model.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        // Changes that don't end a drag (arrow keys, VoiceOver) are applied once they pause.
+        .task(id: draft) {
+            guard draft != nil else { return }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            if !Task.isCancelled { apply() }
+        }
+    }
+
+    private func apply() {
+        guard let d = draft else { return }
+        draft = nil
+        model.setThresholds(auto: d.auto, review: d.review)
     }
 }
 

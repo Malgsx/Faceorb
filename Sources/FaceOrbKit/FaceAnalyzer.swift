@@ -65,14 +65,15 @@ public final class FaceEmbedder: @unchecked Sendable {
         }
     }
 
-    public static func locateModel() -> URL? {
+    private static func locateModel() -> URL? {
         if let url = Bundle.main.url(forResource: modelFile, withExtension: nil) { return url }
         let support = LibraryStore.defaultRoot.appendingPathComponent("models/\(modelFile)")
         return FileManager.default.fileExists(atPath: support.path) ? support : nil
     }
 
-    public init(modelURL: URL? = FaceEmbedder.locateModel()) throws {
-        guard let modelURL else { throw EmbedderError.modelMissing }
+    /// Loads the model at `modelURL`, or the one in the app bundle / Application Support when nil.
+    public init(modelURL: URL? = nil) throws {
+        guard let modelURL = modelURL ?? Self.locateModel() else { throw EmbedderError.modelMissing }
         env = try ORTEnv(loggingLevel: .warning)
         let options = try ORTSessionOptions()
         try options.setIntraOpNumThreads(2)
@@ -85,39 +86,52 @@ public final class FaceEmbedder: @unchecked Sendable {
         let outputs = try session.run(withInputs: ["data": input], outputNames: ["fc1"], runOptions: nil)
         guard let out = outputs["fc1"] else { throw EmbedderError.noOutput }
         let raw = try out.tensorData() as Data
-        let floats = raw.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-        return normalized(floats)
+        // Copy the output once, then L2-normalise it where it sits.
+        var floats = [Float](repeating: 0, count: raw.count / MemoryLayout<Float>.size)
+        var squares: Float = 0
+        floats.withUnsafeMutableBufferPointer { buf in
+            _ = raw.copyBytes(to: buf)
+            for v in buf { squares += v * v }
+            let norm = squares.squareRoot()
+            if norm > 0 { for i in buf.indices { buf[i] /= norm } }
+        }
+        return floats
     }
 }
 
 public enum FaceAnalyzer {
     /// Detects every face in a photo and computes its signature. Pixels never leave the Mac.
     public static func analyze(photo: Photo, embedder: FaceEmbedder, minFacePixels: Double) throws -> [Face] {
-        guard let cg = Images.load(URL(fileURLWithPath: photo.localPath)), let rgb = Images.rgb(cg) else { return [] }
-        return try detectAndEmbed(cg, rgb: rgb, embedder: embedder, minFacePixels: minFacePixels)
+        guard let cg = Images.load(URL(fileURLWithPath: photo.localPath)) else { return [] }
+        return try detectAndEmbed(cg, embedder: embedder, minFacePixels: minFacePixels)
             .enumerated().map { i, f in Face(id: "\(photo.id)#\(i)", photoID: photo.id, box: f.0.box, signature: f.1) }
     }
 
     /// For selfies: the largest face in each image, nothing else is kept.
     public static func largestFaceSignature(in url: URL, embedder: FaceEmbedder) throws -> [Float]? {
-        guard let cg = Images.load(url), let rgb = Images.rgb(cg) else { return nil }
-        return try detectAndEmbed(cg, rgb: rgb, embedder: embedder, minFacePixels: 60)
-            .max { $0.0.pixelWidth < $1.0.pixelWidth }?.1
+        try largestFaceSignature(Images.load(url), embedder: embedder)
     }
 
     /// Same, for image bytes uploaded from the web app. Nothing is written to disk.
     public static func largestFaceSignature(data: Data, embedder: FaceEmbedder) throws -> [Float]? {
-        guard let cg = Images.load(data: data), let rgb = Images.rgb(cg) else { return nil }
-        return try detectAndEmbed(cg, rgb: rgb, embedder: embedder, minFacePixels: 60)
+        try largestFaceSignature(Images.load(data: data), embedder: embedder)
+    }
+
+    private static func largestFaceSignature(_ image: CGImage?, embedder: FaceEmbedder) throws -> [Float]? {
+        guard let image else { return nil }
+        return try detectAndEmbed(image, embedder: embedder, minFacePixels: 60)
             .max { $0.0.pixelWidth < $1.0.pixelWidth }?.1
     }
 
-    static func detectAndEmbed(_ cg: CGImage, rgb: RGBImage, embedder: FaceEmbedder, minFacePixels: Double) throws -> [(DetectedFace, [Float])] {
-        try FaceDetector.detect(cg)
-            .filter { $0.pixelWidth >= minFacePixels }
-            .map { face in
-                let signature = try embedder.embed(FaceAligner.alignedTensor(rgb, landmarks: face.landmarks))
-                return (face, signature)
-            }
+    static func detectAndEmbed(_ cg: CGImage, embedder: FaceEmbedder, minFacePixels: Double) throws -> [(DetectedFace, [Float])] {
+        // Detect first: most album photos have no face big enough to use, and those never need
+        // their pixels copied out. The aligner reads the RGBA buffer directly.
+        let faces = try FaceDetector.detect(cg).filter { $0.pixelWidth >= minFacePixels }
+        guard !faces.isEmpty, let image = Images.rgba(cg) else { return [] }
+        return try faces.map { face in
+            let tensor = FaceAligner.alignedTensor(pixels: image.bytes, width: image.width, height: image.height,
+                                                   bytesPerPixel: 4, landmarks: face.landmarks)
+            return (face, try embedder.embed(tensor))
+        }
     }
 }

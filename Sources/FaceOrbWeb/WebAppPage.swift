@@ -84,7 +84,7 @@ button.primary kbd{color:var(--ink)}
 .card.sel{outline-color:var(--accent)}
 .card.sel::after{content:"✓";position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font:700 13px/22px -apple-system,system-ui,sans-serif;text-align:center;box-shadow:0 1px 4px #0006}
 .multi .card.sel .acts{display:none}
-.bulk{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 32px);box-sizing:border-box;padding:10px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--line);box-shadow:0 10px 30px #0003}
+.bulk{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 32px);padding:10px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--line);box-shadow:0 10px 30px #0003}
 .bulk b{font-variant-numeric:tabular-nums}
 .bulk .yes,.bulk .no{color:#fff;border:0}
 .bulk .link{border:0;background:none;color:var(--accent);padding:6px 4px}
@@ -104,6 +104,8 @@ button.primary kbd{color:var(--ink)}
 .face{width:104px;height:104px;border-radius:50%;overflow:hidden;position:relative;margin:0 auto 6px;background:var(--chip);outline:4px solid transparent}
 .person.picked .face{outline-color:var(--accent)}
 .face img{position:absolute;max-width:none}
+/* A face the Mac already cropped (/face) just fills its circle. */
+.face img.crop,.inset img.crop{position:static;width:100%;height:100%;object-fit:cover;display:block}
 .inset{position:absolute;top:8px;right:8px;width:60px;height:60px;border-radius:50%;overflow:hidden;border:2px solid #fff;box-shadow:0 2px 8px #0008;background:var(--tile);z-index:1}
 .inset img{position:absolute;max-width:none;width:auto;height:auto;object-fit:fill}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:16px;max-width:640px}
@@ -112,7 +114,7 @@ button.primary kbd{color:var(--ink)}
 .stat{background:var(--chip);border-radius:8px;padding:8px 10px}.stat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
 .small{font-size:12px;color:var(--muted)}
-.cutoffs{position:absolute;right:16px;top:calc(100% + 8px);width:min(320px,calc(100vw - 32px));max-height:calc(100vh - 160px);overflow-y:auto;box-sizing:border-box;z-index:10;box-shadow:0 8px 30px #0003}
+.cutoffs{position:absolute;right:16px;top:calc(100% + 8px);width:min(320px,calc(100vw - 32px));max-height:calc(100vh - 160px);overflow-y:auto;z-index:10;box-shadow:0 8px 30px #0003}
 .cutoffs .x{position:absolute;top:8px;right:8px;width:26px;height:26px;padding:0;border:0;border-radius:50%;background:var(--chip);color:var(--muted);font-size:16px;line-height:26px}
 .cutoffs h3,.cutoffs>div:first-of-type{padding-right:30px}
 .cutoffs input{width:100%}
@@ -120,7 +122,7 @@ button.primary kbd{color:var(--ink)}
 .lb .top{display:flex;gap:8px;align-items:center;padding:10px 16px;color:#fff}
 .lb .top button{color:var(--ink)}.lb .top button.primary{color:#fff}
 .lb .top .name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lb .stage{flex:1;display:flex;align-items:center;justify-content:center;padding:0 16px 8px;min-height:0}
+.lb .stage{position:relative;flex:1;display:flex;align-items:center;justify-content:center;padding:0 16px 8px;min-height:0}
 .lb .frame{position:relative;max-width:100%;max-height:100%}
 .lb .frame img{display:block;max-width:calc(100vw - 136px);max-height:calc(100vh - 120px);max-height:calc(100dvh - 120px);object-fit:contain;border-radius:8px;box-shadow:0 10px 40px #000a}
 .box{position:absolute;border:1.5px solid #fffb;border-radius:4px;cursor:pointer}
@@ -129,7 +131,6 @@ button.primary kbd{color:var(--ink)}
 .lb .nav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;border:0;padding:0;background:#fff2;color:#fff;font-size:26px;line-height:44px;z-index:1}
 .lb .nav:hover:not(:disabled){background:#fff4}.lb .nav:disabled{opacity:.25}
 .lb .prev{left:12px}.lb .next{right:12px}
-.lb .stage{position:relative}
 .lb .top .count{color:#aaa;font-variant-numeric:tabular-nums;white-space:nowrap}
 .lb .top .x{width:34px;height:34px;padding:0;border-radius:50%;font-size:20px;line-height:34px}
 .lb .foot{color:#ccc;text-align:center;font-size:12px;padding:0 16px 10px}
@@ -295,7 +296,7 @@ const touch = matchMedia("(hover: none)").matches;
 const remote = !["127.0.0.1", "localhost"].includes(location.hostname);
 // sel: the photo keys act from (and Shift-click ranges start at); picked: every selected photo.
 let picked = new Set();
-let S = null, raw = "", tab = "review", sel = null, people = null, lbId = null, toastTimer = 0;
+let S = null, etag = "", stateSeq = 0, stateShown = 0, gridKey = null, tab = "review", sel = null, people = null, lbId = null, toastTimer = 0;
 
 async function api(path, body) {
   const opts = body === undefined ? {} : {method:"POST", headers:{"X-FaceOrb":"1","Content-Type":"application/json"},
@@ -314,16 +315,36 @@ function toast(msg, isErr) {
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pct = s => s < 0 ? "no face" : Math.round(Math.max(0, s) * 100) + "%";
 const img = (id, px) => "/img?id=" + encodeURIComponent(id) + "&px=" + px;
+// One face in a circle. The Mac app sends it cropped (/face); a server that can't crop images
+// sends the whole photo, which cropFace() then scales so the face fills the circle.
+function faceImg(photoID, faceID, box, px, d, wholePx) {
+  const at = ' loading="lazy" decoding="async" alt="" ';
+  if (S.faceCrops && faceID) return '<img class="crop"' + at + 'src="/face?id=' + encodeURIComponent(photoID) + "&face=" + encodeURIComponent(faceID) + "&px=" + px + '">';
+  return "<img" + at + 'data-d="' + d + "\" data-box='" + JSON.stringify(box) + "' src=\"" + img(photoID, wholePx) + '">';
+}
+function cropFaces() {
+  document.querySelectorAll("#main img[data-box]").forEach(im => im.complete ? cropFace(im) : im.addEventListener("load", () => cropFace(im)));
+}
+const isGridTab = () => tab !== "people" && tab !== "privacy";
 // Before enrolment every photo tab shows the people picker instead.
 const shown = () => (!S.enrolled && S.stats.photos && !["privacy","people"].includes(tab)) ? "people" : tab;
 const inTab = () => S ? S.photos.filter(p => p.bucket === tab) : [];
 
+// Asks for the state with the tag of the copy we have: when nothing changed the answer is an
+// empty 304, so there is nothing to parse and nothing to redraw.
 async function refresh(force) {
-  const text = JSON.stringify(await api("/api/state"));
-  if (!force && text === raw) return;
-  const peopleStale = S && (S.stats.faces !== JSON.parse(text).stats.faces);
-  raw = text; S = JSON.parse(text);
-  if (peopleStale) people = null;
+  const seq = ++stateSeq;
+  const r = await fetch("/api/state", {cache: "no-store", headers: etag ? {"If-None-Match": etag} : {}});
+  if (r.status === 403) { location.reload(); throw new Error("locked"); }
+  if (seq < stateShown) return;   // a later request already answered
+  if (r.status === 304) { stateShown = seq; if (force && S) render(); return; }
+  if (!r.ok) throw new Error("state " + r.status);
+  const next = await r.json();
+  if (seq < stateShown) return;
+  stateShown = seq;
+  etag = r.headers.get("ETag") || "";
+  if (S && S.stats.faces !== next.stats.faces) people = null;
+  S = next;
   render();
 }
 
@@ -341,7 +362,6 @@ function render() {
   for (const b of ["review","mine","others"]) $("#n-" + b).textContent = S.counts[b] || 0;
   document.querySelectorAll("nav [data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === shown()));
   $("#saveBtn").disabled = !(S.counts.mine);
-  $("#phoneBtn").hidden = remote;
   $("#phoneOff").hidden = !!S.phone; $("#phoneOnBox").hidden = !S.phone;
   if (S.phone) {
     $("#phoneURL").textContent = S.phone.url || ""; $("#phoneNoNet").hidden = !!S.phone.url; $("#phoneQR").hidden = !S.phone.url;
@@ -350,21 +370,33 @@ function render() {
   }
   if (S.freeDisk != null) {
     const gb = S.freeDisk / 1e9;
-    $("#exFree").innerHTML = (gb < 2 ? '<span class="err">' : "<span>") + gb.toFixed(1) + " GB free on this Mac" +
-      (gb < 2 ? ". That's too little: files may fail to save or delete until you free space.</span>" : ".</span>");
+    $("#exFree").innerHTML = (S.lowDisk ? '<span class="err">' : "<span>") + gb.toFixed(1) + " GB free on this Mac" +
+      (S.lowDisk ? ". That's too little: files may fail to save or delete until you free space.</span>" : ".</span>");
   }
   const st = S.settings;
   $("#auto").value = Math.round(st.autoThreshold * 100); $("#rev").value = Math.round(st.reviewThreshold * 100);
   $("#rev").max = $("#auto").value;
-  $("#autoLbl").textContent = "Auto-file as mine at " + $("#auto").value + "% or more";
-  $("#revLbl").textContent = "Ask me between " + $("#rev").value + "% and " + $("#auto").value + "%";
+  cutoffLabels();
   if (shown() === "people") return renderPeople();
   if (tab === "privacy") return renderPrivacy();
-  renderGrid();
+  // The header above follows every update; the grid is rebuilt only when what it shows changed,
+  // so progress ticks during a scan don't reload its images or lose the scroll position.
+  if (gridSignature() !== gridKey) renderGrid();
+}
+function cutoffLabels() {
+  const auto = $("#auto").value, rev = Math.min($("#rev").value, auto);
+  $("#autoLbl").textContent = "Auto-file as mine at " + auto + "% or more";
+  $("#revLbl").textContent = "Ask me between " + rev + "% and " + auto + "%";
+  return {auto: auto / 100, review: rev / 100};
+}
+// Everything a grid of the current tab is drawn from.
+function gridSignature() {
+  return tab + "|" + S.faceCrops + "|" + inTab().map(p => [p.id, p.name, p.score, p.verdict || "", p.bestFace || "", p.bestBox ? Object.values(p.bestBox).join(",") : ""].join("\u0001")).join("\u0002");
 }
 
 function renderGrid() {
   const items = inTab();
+  gridKey = gridSignature();
   if (!items.some(p => p.id === sel)) sel = items.length ? items[0].id : null;
   const ids = new Set(items.map(p => p.id));
   picked = new Set([...picked].filter(id => ids.has(id)));
@@ -386,10 +418,10 @@ function renderGrid() {
     const badge = p.verdict === "approved" ? "✓ You" : p.verdict === "rejected" ? "✕ Not you" : pct(p.score);
     return '<div class="card b-' + tab + (p.verdict ? " v-" + p.verdict : "") + (picked.has(p.id) ? " sel" : "") + '" data-id="' + esc(p.id) + '" title="' + esc(p.name) + '">' +
       '<img loading="lazy" decoding="async" src="' + img(p.id, 400) + '" alt="">' +
-      (p.bestBox && p.score >= 0 && tab !== "others" ? '<div class="inset" title="The face FaceOrb matched"><img loading="lazy" decoding="async" data-d="64" data-box=\'' + JSON.stringify(p.bestBox) + '\' src="' + img(p.id, 1600) + '" alt=""></div>' : "") +
+      (p.bestBox && p.score >= 0 && tab !== "others" ? '<div class="inset" title="The face FaceOrb matched">' + faceImg(p.id, p.bestFace, p.bestBox, 128, 64, 1600) + "</div>" : "") +
       '<div class="meta"><span class="badge">' + badge + '</span><span class="acts">' + acts + "</span></div></div>";
   }).join("") + "</div>";
-  document.querySelectorAll(".inset img").forEach(im => im.complete ? cropFace(im) : im.addEventListener("load", () => cropFace(im)));
+  cropFaces();
   renderBulk();
 }
 
@@ -400,7 +432,7 @@ function syncPicked() {
 }
 function renderBulk() {
   let bar = $("#bulk");
-  const show = picked.size > 1 && !["people","privacy"].includes(tab);
+  const show = picked.size > 1 && isGridTab();
   document.body.classList.toggle("multi", show);
   if (!show) { if (bar) bar.remove(); return; }
   if (!bar) { bar = document.createElement("div"); bar.id = "bulk"; bar.className = "bulk"; document.body.appendChild(bar); }
@@ -422,13 +454,17 @@ async function decideMany(verdict) {
   const order = inTab().map(p => p.id), chosen = order.filter(id => picked.has(id));
   if (!chosen.length) return;
   if (chosen.length === 1) return decide(chosen[0], verdict);
-  const last = order.indexOf(chosen[chosen.length - 1]);
   await api("/api/decide-many", {photoIDs: chosen, verdict});
   await refresh(true);
+  selectAfter(order, order.indexOf(chosen[chosen.length - 1]));
+}
+// After a decision: select the next photo still in the tab (or the last one left). The refresh
+// has already redrawn the grid, so only the selection marks change.
+function selectAfter(order, i) {
   const left = new Set(inTab().map(p => p.id));
-  sel = order.slice(last + 1).find(x => left.has(x)) || [...left].pop() || null;
+  sel = order.slice(i + 1).find(x => left.has(x)) || [...left].pop() || null;
   picked = new Set(sel ? [sel] : []);
-  if (tab !== "people" && tab !== "privacy") renderGrid();
+  if (isGridTab()) syncPicked();
   scrollToSel();
 }
 async function undoMany() {
@@ -439,19 +475,20 @@ async function undoMany() {
 }
 
 async function renderPeople() {
+  gridKey = null;
   const head = '<div class="toolbar"><h2>Which one is you?</h2></div>' +
     '<p class="hint" style="max-width:640px">FaceOrb grouped the faces it found into people. Click yours, or add 3 to 5 selfies instead. Only a 128-number face signature is kept, never the selfie.</p>' +
-    '<div class="row"><label><button type="button" id="selfieBtn">Add selfies…</button></label>' +
+    '<div class="row"><button type="button" id="selfieBtn">Add selfies…</button>' +
     '<input type="file" id="selfies" accept="image/*" multiple hidden>' +
     (S.enrolled ? '<button class="danger" id="startOver">Start over</button>' : "") + "</div>" +
     (S.stats.pending ? '<p class="hint">Still scanning ' + S.stats.pending + " photos. More people will appear.</p>" : "");
   if (!people) { $("#main").innerHTML = head + '<p class="hint">Grouping faces…</p>'; people = await api("/api/people"); }
   if (shown() !== "people") return;
   $("#main").innerHTML = head + (people.length ? '<div class="people">' + people.map(p =>
-    '<button class="person' + (p.picked ? " picked" : "") + '" data-person="' + esc(p.id) + '"><div class="face"><img loading="lazy" decoding="async" data-box=\'' +
-    JSON.stringify(p.box) + '\' src="' + img(p.photoID, 900) + '" alt=""></div><span class="small">In ' + p.photoCount + " photos</span></button>"
+    '<button class="person' + (p.picked ? " picked" : "") + '" data-person="' + esc(p.id) + '"><div class="face">' +
+    faceImg(p.photoID, p.id, p.box, 208, 104, 900) + '</div><span class="small">In ' + p.photoCount + " photos</span></button>"
   ).join("") + "</div>" : '<div class="empty"><b>No people yet</b>Import an album first.</div>');
-  document.querySelectorAll(".face img").forEach(im => im.complete ? cropFace(im) : im.addEventListener("load", () => cropFace(im)));
+  cropFaces();
   $("#selfieBtn").onclick = () => $("#selfies").click();
   $("#selfies").onchange = async e => {
     for (const f of e.target.files) await api("/api/selfie", f);
@@ -462,7 +499,7 @@ async function renderPeople() {
 
 // Show just the face: scale the photo so the padded face box fills the circle.
 function cropFace(im) {
-  const b = JSON.parse(im.dataset.box), W = im.naturalWidth, H = im.naturalHeight, D = +(im.dataset.d || 104);
+  const b = JSON.parse(im.dataset.box), W = im.naturalWidth, H = im.naturalHeight, D = im.parentNode.clientWidth || +im.dataset.d;
   const side = Math.max(b.width * W, b.height * H) * 1.7, k = D / side;
   im.style.width = W * k + "px"; im.style.height = H * k + "px";
   im.style.left = -((b.x + b.width / 2) * W - side / 2) * k + "px";
@@ -470,6 +507,7 @@ function cropFace(im) {
 }
 
 function renderPrivacy() {
+  gridKey = null;
   const s = S.stats;
   $("#main").innerHTML =
     '<div class="panel"><h3>What FaceOrb keeps</h3><div class="stats">' +
@@ -507,11 +545,7 @@ async function decide(id, verdict, faceID) {
   const order = inTab().map(p => p.id), i = order.indexOf(id);
   await api("/api/decide", {photoID: id, verdict, faceID: faceID || null});
   await refresh(true);
-  const left = new Set(inTab().map(p => p.id));
-  sel = order.slice(i + 1).find(x => left.has(x)) || [...left].pop() || null;
-  picked = new Set(sel ? [sel] : []);
-  if (tab !== "people" && tab !== "privacy") renderGrid();
-  scrollToSel();
+  selectAfter(order, i);
   // In the full-size view, move on to the next photo instead of closing.
   if (lbId === id) { if (sel) openLightbox(sel); else closeLightbox(); }
 }
@@ -596,7 +630,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !lbId && closePanels()) { e.preventDefault(); return; }
   if (e.target.tagName === "INPUT") return;
   const k = e.key.toLowerCase();
-  if ((e.metaKey || e.ctrlKey) && k === "a" && !lbId && !["people","privacy"].includes(tab)) {
+  if ((e.metaKey || e.ctrlKey) && k === "a" && !lbId && isGridTab()) {
     e.preventDefault(); picked = new Set(inTab().map(p => p.id)); syncPicked(); return;
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -607,7 +641,7 @@ document.addEventListener("keydown", e => {
     else if (k === "r" || k === "n") $("#lbNo").click();
     return;
   }
-  if (!sel || ["people","privacy"].includes(tab)) return;
+  if (!sel || !isGridTab()) return;
   const items = inTab().map(p => p.id), i = items.indexOf(sel);
   if (k === "escape" && picked.size > 1) { picked = new Set([sel]); syncPicked(); }
   else if (k === "a" || k === "y") decideMany("approved");
@@ -615,7 +649,7 @@ document.addEventListener("keydown", e => {
   else if (k === "u") undoMany();
   else if (k === " " || k === "enter") { e.preventDefault(); openLightbox(sel); }
   else if (k === "arrowright" || k === "arrowleft") {
-    e.preventDefault(); sel = items[Math.min(Math.max(i + (k === "arrowright" ? 1 : -1), 0), items.length - 1)]; picked = new Set([sel]); renderGrid(); scrollToSel();
+    e.preventDefault(); sel = items[Math.min(Math.max(i + (k === "arrowright" ? 1 : -1), 0), items.length - 1)]; picked = new Set([sel]); syncPicked(); scrollToSel();
   }
 });
 $("#importForm").onsubmit = async e => {
@@ -636,6 +670,7 @@ $("#stop").onclick = () => api("/api/cancel", {}).then(() => refresh());
 const canPickFolder = !touch && "webkitdirectory" in document.createElement("input");
 $("#upFolderBtn").hidden = !canPickFolder;
 $("#folderBtn").hidden = remote;   // a path on the Mac means little on a phone
+$("#phoneBtn").hidden = remote;    // phone access is set up from the Mac
 $("#upHint").textContent = touch
   ? " From Photos, Files, iCloud Drive or Google Drive. A whole folder? Compress it in Files, then upload the .zip."
   : " Photos or .zip files from this computer, iCloud Drive or Google Drive. Or drop them, or a folder, anywhere here.";
@@ -742,17 +777,24 @@ $("#phoneOn").onclick = () => api("/api/phone-access", {on: true}).then(() => re
 $("#phoneOffBtn").onclick = () => api("/api/phone-access", {on: false}).then(() => refresh(true));
 let cutTimer = 0;
 for (const id of ["#auto", "#rev"]) $(id).oninput = () => {
-  $("#autoLbl").textContent = "Auto-file as mine at " + $("#auto").value + "% or more";
-  $("#revLbl").textContent = "Ask me between " + Math.min($("#rev").value, $("#auto").value) + "% and " + $("#auto").value + "%";
+  const cutoffs = cutoffLabels();
   clearTimeout(cutTimer);
-  cutTimer = setTimeout(() => api("/api/thresholds", {auto: $("#auto").value / 100, review: Math.min($("#rev").value, $("#auto").value) / 100}).then(() => refresh()), 250);
+  cutTimer = setTimeout(() => api("/api/thresholds", cutoffs).then(() => refresh()), 250);
 };
 
-// Stay in sync with the menu bar app (decisions made there show up here).
-(async function loop() {
+// Stay in sync with the menu bar app (decisions made there show up here). A tab nobody is
+// looking at stops asking, and catches up as soon as it is shown again.
+let polling = false, pollTimer = 0;
+async function poll() {
+  clearTimeout(pollTimer);
+  if (polling || document.hidden) return;
+  polling = true;
   try { await refresh(); } catch (e) {}
-  setTimeout(loop, S && S.busy ? 1200 : 4000);
-})();
+  polling = false;
+  pollTimer = setTimeout(poll, S && S.busy ? 1200 : 4000);
+}
+document.addEventListener("visibilitychange", poll);
+poll();
 </script>
 </body>
 </html>

@@ -25,7 +25,7 @@ public struct FiveLandmarks: Sendable {
 }
 
 /// 2x3 affine matrix [a -b tx; b a ty].
-public struct Similarity: Sendable, Equatable {
+public struct Similarity: Sendable {
     public var a: Double, b: Double, tx: Double, ty: Double
 }
 
@@ -55,32 +55,63 @@ public enum FaceAligner {
 
     /// Warps the face to 112x112 and returns the SFace input tensor: Float32, NCHW, RGB, 0...255.
     public static func alignedTensor(_ image: RGBImage, landmarks: FiveLandmarks) -> [Float] {
+        alignedTensor(pixels: image.pixels, width: image.width, height: image.height, bytesPerPixel: 3, landmarks: landmarks)
+    }
+
+    /// The same, reading pixels in place from a row-major buffer whose pixels are `bytesPerPixel`
+    /// bytes apart and start with R, G, B: 3 for packed RGB, 4 for RGBA / RGBX (no copy to RGB needed).
+    public static func alignedTensor(pixels: [UInt8], width: Int, height: Int, bytesPerPixel: Int,
+                                     landmarks: FiveLandmarks) -> [Float] {
+        precondition(bytesPerPixel >= 3 && width >= 0 && height >= 0 && pixels.count >= width * height * bytesPerPixel)
         let m = similarity(from: landmarks.points, to: template)
         // Invert [a -b; b a] analytically.
         let det = m.a * m.a + m.b * m.b
         let ia = m.a / det, ib = -m.b / det
         let s = size, plane = s * s
         var out = [Float](repeating: 0, count: 3 * plane)
-        let w = image.width, h = image.height
-        image.pixels.withUnsafeBufferPointer { px in
-            for oy in 0..<s {
-                for ox in 0..<s {
-                    let u = Double(ox) - m.tx, v = Double(oy) - m.ty
-                    let sx = ia * u - ib * v
-                    let sy = ib * u + ia * v
-                    let x0 = Int(sx.rounded(.down)), y0 = Int(sy.rounded(.down))
-                    let fx = Float(sx - Double(x0)), fy = Float(sy - Double(y0))
-                    var acc: (Float, Float, Float) = (0, 0, 0)
-                    for (dx, dy, wgt) in [(0, 0, (1 - fx) * (1 - fy)), (1, 0, fx * (1 - fy)), (0, 1, (1 - fx) * fy), (1, 1, fx * fy)] {
-                        let x = x0 + dx, y = y0 + dy
-                        guard x >= 0, x < w, y >= 0, y < h, wgt != 0 else { continue }
-                        let i = (y * w + x) * 3
-                        acc.0 += Float(px[i]) * wgt
-                        acc.1 += Float(px[i + 1]) * wgt
-                        acc.2 += Float(px[i + 2]) * wgt
+        let w = width, h = height, bpp = bytesPerPixel
+        out.withUnsafeMutableBufferPointer { out in
+            pixels.withUnsafeBufferPointer { px in
+                for oy in 0..<s {
+                    for ox in 0..<s {
+                        let u = Double(ox) - m.tx, v = Double(oy) - m.ty
+                        let sx = ia * u - ib * v
+                        let sy = ib * u + ia * v
+                        let x0 = Int(sx.rounded(.down)), y0 = Int(sy.rounded(.down))
+                        let fx = Float(sx - Double(x0)), fy = Float(sy - Double(y0))
+                        // Bilinear: the four neighbours in a fixed order (the sums must not be
+                        // reordered, or the tensor stops matching the reference), skipping those
+                        // outside the image.
+                        let x1 = x0 + 1, y1 = y0 + 1
+                        let inX0 = x0 >= 0 && x0 < w, inX1 = x1 >= 0 && x1 < w
+                        var r: Float = 0, g: Float = 0, b: Float = 0
+                        if y0 >= 0 && y0 < h {
+                            let row = y0 * w
+                            let w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy)
+                            if inX0 && w00 != 0 {
+                                let i = (row + x0) * bpp
+                                r += Float(px[i]) * w00; g += Float(px[i + 1]) * w00; b += Float(px[i + 2]) * w00
+                            }
+                            if inX1 && w10 != 0 {
+                                let i = (row + x1) * bpp
+                                r += Float(px[i]) * w10; g += Float(px[i + 1]) * w10; b += Float(px[i + 2]) * w10
+                            }
+                        }
+                        if y1 >= 0 && y1 < h {
+                            let row = y1 * w
+                            let w01 = (1 - fx) * fy, w11 = fx * fy
+                            if inX0 && w01 != 0 {
+                                let i = (row + x0) * bpp
+                                r += Float(px[i]) * w01; g += Float(px[i + 1]) * w01; b += Float(px[i + 2]) * w01
+                            }
+                            if inX1 && w11 != 0 {
+                                let i = (row + x1) * bpp
+                                r += Float(px[i]) * w11; g += Float(px[i + 1]) * w11; b += Float(px[i + 2]) * w11
+                            }
+                        }
+                        let o = oy * s + ox
+                        out[o] = r; out[plane + o] = g; out[2 * plane + o] = b
                     }
-                    let o = oy * s + ox
-                    out[o] = acc.0; out[plane + o] = acc.1; out[2 * plane + o] = acc.2
                 }
             }
         }

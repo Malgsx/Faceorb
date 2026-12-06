@@ -67,17 +67,16 @@ public enum Privacy {
     @discardableResult
     public static func forgetBystanders(_ lib: inout Library) -> Int {
         guard lib.references.contains(where: \.positive) else { return 0 }
-        let matches = Matcher.match(lib)
-        let positives = lib.references.filter(\.positive).map(\.signature)
-        let negatives = lib.references.filter { !$0.positive }.map(\.signature)
+        // Score every face once; the photo buckets come from the same scores.
+        let scores = Matcher.faceScores(lib)
+        let matches = Matcher.match(lib, faceScores: scores)
         let keep = Set(lib.references.compactMap(\.faceID))
+        let reviewThreshold = lib.settings.reviewThreshold
         var removed = 0
         for i in lib.faces.indices {
-            guard let sig = lib.faces[i].signature, !keep.contains(lib.faces[i].id) else { continue }
-            let photoBucket = matches[lib.faces[i].photoID]?.bucket
-            let faceScore = Matcher.faceScore(sig, positives: positives, negatives: negatives, k: lib.settings.topK)
+            guard let faceScore = scores[i], !keep.contains(lib.faces[i].id) else { continue }
             // Keep faces that could still be the user (they may matter after a threshold change).
-            if photoBucket == .others || faceScore < lib.settings.reviewThreshold {
+            if matches[lib.faces[i].photoID]?.bucket == .others || faceScore < reviewThreshold {
                 lib.faces[i].signature = nil
                 removed += 1
             }
@@ -119,11 +118,11 @@ public enum Privacy {
 }
 
 public enum Exporter {
-    public static func csv(_ lib: Library, bucket: Bucket? = .mine) -> String {
+    public static func csv(_ lib: Library) -> String {
         let matches = Matcher.match(lib)
         var rows = ["name,bucket,score,decision,path,url"]
         for p in lib.photos {
-            guard let m = matches[p.id], bucket == nil || m.bucket == bucket else { continue }
+            guard let m = matches[p.id], m.bucket == .mine else { continue }
             let fields = [p.name, m.bucket.rawValue, String(format: "%.3f", m.score),
                           lib.verdicts[p.id]?.rawValue ?? "auto", p.localPath, p.remoteURL ?? ""]
             rows.append(fields.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: ","))

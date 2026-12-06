@@ -4,7 +4,6 @@ import SwiftUI
 struct PrivacySettings: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var updater: Updater
-    var showCutoffs = false
     @State private var confirmDelete = false
     @State private var confirmClear = false
 
@@ -31,9 +30,7 @@ struct PrivacySettings: View {
                 }
             }
 
-            if showCutoffs {
-                Section("Cutoffs") { CutoffControls() }
-            }
+            Section("Cutoffs") { CutoffControls() }
             Section {
                 LabeledContent("Photos", value: "\(model.lib.photos.count)")
                 LabeledContent("Faces found", value: "\(model.faceCount)")

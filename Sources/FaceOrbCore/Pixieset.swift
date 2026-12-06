@@ -12,8 +12,6 @@ import FoundationNetworking
 public struct PixiesetClient: Sendable {
     public struct Gallery: Sendable {
         public var title: String
-        public var baseURL: URL
-        public var collectionKey: String
         public var collectionID: String
         public var photos: [RemotePhoto]
         public var source: String { "pixieset:\(collectionID)" }
@@ -57,16 +55,20 @@ public struct PixiesetClient: Sendable {
         return (data, resp.url ?? url)
     }
 
-    static func firstMatch(_ pattern: String, in s: String) -> String? {
-        guard let re = try? NSRegularExpression(pattern: pattern),
-              let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+    /// Compiles a pattern once, for the `static let`s below (a regex is costly to build and safe to share).
+    static func regex(_ pattern: String) -> NSRegularExpression {
+        // Patterns are literals in this module; one that didn't compile would be a programming error.
+        try! NSRegularExpression(pattern: pattern)
+    }
+
+    static func firstMatch(_ re: NSRegularExpression, in s: String) -> String? {
+        guard let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
               m.numberOfRanges > 1, let r = Range(m.range(at: 1), in: s) else { return nil }
         return String(s[r])
     }
 
-    static func allMatches(_ pattern: String, in s: String) -> [String] {
-        guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
-        return re.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap {
+    static func allMatches(_ re: NSRegularExpression, in s: String) -> [String] {
+        re.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap {
             Range($0.range(at: 1), in: s).map { String(s[$0]) }
         }
     }
@@ -79,30 +81,39 @@ public struct PixiesetClient: Sendable {
         return out
     }
 
+    private static let keyPattern = regex(#"'collectionUrlKey':'([^']+)'"#)
+    private static let idPattern = regex(#"'collectionId':(\d+)"#)
+    private static let slugPattern = regex(#"'slug':'([^']+)'"#)
+    private static let titlePattern = regex(#"<title>\s*([^<]+?)\s*</title>"#)
+
     /// Parses the gallery page's inline config. Exposed for tests.
     static func parsePage(_ html: String) -> (key: String?, id: String?, slugs: [String], title: String?) {
-        let key = firstMatch(#"'collectionUrlKey':'([^']+)'"#, in: html)
-        let id = firstMatch(#"'collectionId':(\d+)"#, in: html)
+        let key = firstMatch(keyPattern, in: html)
+        let id = firstMatch(idPattern, in: html)
         var slugs: [String] = []
         if let range = html.range(of: "'allGalleries':") {
             let tail = html[range.upperBound...]
             let segment = tail.split(separator: "]", maxSplits: 1).first.map(String.init) ?? ""
-            slugs = allMatches(#"'slug':'([^']+)'"#, in: segment)
+            slugs = allMatches(slugPattern, in: segment)
         }
-        let title = firstMatch(#"<title>\s*([^<]+?)\s*</title>"#, in: html).map(decodeEntities)
+        let title = firstMatch(titlePattern, in: html).map(decodeEntities)
         return (key, id, slugs.isEmpty ? ["photos"] : slugs, title)
     }
 
     public func resolve(_ shareLink: URL) async throws -> Gallery {
         let (data, finalURL) = try await get(shareLink)
-        var html = String(decoding: data, as: UTF8.self)
+        return try await resolve(html: String(decoding: data, as: UTF8.self), finalURL: finalURL)
+    }
+
+    /// Lists a gallery whose page is already downloaded (LinkImporter fetches it to recognise the
+    /// link), so the page isn't requested twice. `finalURL` is where that page ended up after redirects.
+    public func resolve(html: String, finalURL: URL) async throws -> Gallery {
         var page = Self.parsePage(html)
         guard let key = page.key, var base = URL(string: "/", relativeTo: finalURL)?.absoluteURL else { throw ImportError.notPixieset }
         if page.id == nil {
             // Single-photo share links land on a photo page; the gallery lives at /<key>/.
             let (d2, u2) = try await get(base.appendingPathComponent(key + "/"))
-            html = String(decoding: d2, as: UTF8.self)
-            page = Self.parsePage(html)
+            page = Self.parsePage(String(decoding: d2, as: UTF8.self))
             base = URL(string: "/", relativeTo: u2)?.absoluteURL ?? base
         }
         guard let cid = page.id else { throw ImportError.notPublic }
@@ -120,54 +131,25 @@ public struct PixiesetClient: Sendable {
                 photos += try JSONDecoder().decode([RemotePhoto].self, from: Data(content.utf8))
             }
         }
-        return Gallery(title: page.title ?? key, baseURL: base, collectionKey: key, collectionID: cid, photos: photos)
+        return Gallery(title: page.title ?? key, collectionID: cid, photos: photos)
     }
 
     /// Downloads web-size copies into `folder`, skipping files already present.
     public func download(_ gallery: Gallery, to folder: URL, concurrency: Int = 4,
                          progress: @Sendable @escaping (Int, Int) -> Void) async throws -> [Photo] {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let items = gallery.photos
-        let total = items.count
-        var result: [Photo] = []
-        try await withThrowingTaskGroup(of: Photo?.self) { group in
-            var next = 0, done = 0
-            func enqueue() {
-                guard next < items.count else { return }
-                let item = items[next]; next += 1
-                group.addTask {
-                    guard let url = item.webURL else { return nil }
-                    let dest = folder.appendingPathComponent("\(item.id).jpg")
-                    if !FileManager.default.fileExists(atPath: dest.path) {
-                        var photo: Data?
-                        for attempt in 0..<3 {
-                            do {
-                                photo = try await get(url).0
-                                break
-                            } catch {
-                                // One broken photo shouldn't stop the album; it's tried again next import.
-                                if attempt == 2 { return nil }
-                                try await Task.sleep(nanoseconds: UInt64(500_000_000 << attempt))
-                            }
-                        }
-                        // An error page served with 200 isn't a photo, and saved it would never be retried.
-                        guard let photo, LinkImporter.imageExtension(for: photo) != nil else { return nil }
-                        try photo.write(to: dest, options: .atomic)
-                        try await Task.sleep(nanoseconds: 100_000_000)   // be polite to the host
-                    }
-                    return Photo(id: "\(gallery.source)/\(item.id)", name: item.name, source: gallery.source,
-                                 localPath: dest.path, remoteURL: url.absoluteString)
-                }
+        let source = gallery.source
+        let saved = try await PhotoDownloads.run(gallery.photos, concurrency: concurrency, progress: progress) { _, item -> Photo? in
+            guard let url = item.webURL else { return nil }
+            let dest = folder.appendingPathComponent("\(item.id).jpg")
+            if !FileManager.default.fileExists(atPath: dest.path) {
+                // A failed request throws, so it is tried again (up to three times).
+                guard try await PhotoDownloads.save(to: { _ in dest }, fetch: { try await get(url).0 }) != nil else { return nil }
             }
-            for _ in 0..<concurrency { enqueue() }
-            while let photo = try await group.next() {
-                if let photo { result.append(photo) }
-                done += 1
-                progress(done, total)
-                enqueue()
-            }
+            return Photo(id: "\(source)/\(item.id)", name: item.name, source: source,
+                         localPath: dest.path, remoteURL: url.absoluteString)
         }
-        return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return saved.map(\.value).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 }
 
@@ -176,12 +158,13 @@ public enum FolderImporter {
 
     /// Indexes images in place (no copy).
     public static func scan(_ folder: URL) -> [Photo] {
-        let source = "folder:\(folder.standardizedFileURL.path)"
+        let root = folder.standardizedFileURL.path
+        let source = "folder:\(root)", rootLength = root.count
         guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil,
                                                           options: [.skipsHiddenFiles]) else { return [] }
         var photos: [Photo] = []
         for case let url as URL in walker where imageExtensions.contains(url.pathExtension.lowercased()) {
-            let rel = String(url.standardizedFileURL.path.dropFirst(folder.standardizedFileURL.path.count))
+            let rel = String(url.standardizedFileURL.path.dropFirst(rootLength))
             photos.append(Photo(id: "\(source)\(rel)", name: url.lastPathComponent, source: source, localPath: url.path))
         }
         return photos.sorted { $0.localPath.localizedStandardCompare($1.localPath) == .orderedAscending }

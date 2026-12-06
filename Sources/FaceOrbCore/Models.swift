@@ -32,6 +32,57 @@ public struct Face: Codable, Identifiable, Hashable, Sendable {
     public init(id: String, photoID: String, box: NormRect, signature: [Float]?) {
         self.id = id; self.photoID = photoID; self.box = box; self.signature = signature
     }
+
+    // The signature is saved as its Float32 bytes (little-endian; base64 in JSON), which is
+    // several times smaller and faster to read than an array of 128 decimal numbers. Libraries
+    // saved by earlier builds hold that array, and still load.
+    private enum CodingKeys: String, CodingKey { case id, photoID, box, signature }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        photoID = try c.decode(String.self, forKey: .photoID)
+        box = try c.decode(NormRect.self, forKey: .box)
+        if try !c.contains(.signature) || c.decodeNil(forKey: .signature) {
+            signature = nil
+        } else if let packed = try? c.decode(Data.self, forKey: .signature) {
+            guard let floats = Self.floats(fromLittleEndian: packed) else {
+                throw DecodingError.dataCorruptedError(forKey: .signature, in: c,
+                                                       debugDescription: "Signature length isn't a whole number of Float32 values.")
+            }
+            signature = floats
+        } else {
+            signature = try c.decode([Float].self, forKey: .signature)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(photoID, forKey: .photoID)
+        try c.encode(box, forKey: .box)
+        try c.encodeIfPresent(signature.map(Self.littleEndianData), forKey: .signature)
+    }
+
+    static func littleEndianData(_ floats: [Float]) -> Data {
+        #if _endian(little)
+        return floats.withUnsafeBufferPointer { Data(buffer: $0) }
+        #else
+        var data = Data(capacity: floats.count * 4)
+        for f in floats { withUnsafeBytes(of: f.bitPattern.littleEndian) { data.append(contentsOf: $0) } }
+        return data
+        #endif
+    }
+
+    static func floats(fromLittleEndian data: Data) -> [Float]? {
+        guard data.count % 4 == 0 else { return nil }
+        var floats = [Float](repeating: 0, count: data.count / 4)
+        _ = floats.withUnsafeMutableBytes { data.copyBytes(to: $0) }
+        #if !_endian(little)
+        floats = floats.map { Float(bitPattern: UInt32(littleEndian: $0.bitPattern)) }
+        #endif
+        return floats
+    }
 }
 
 public enum Verdict: String, Codable, Sendable { case approved, rejected }

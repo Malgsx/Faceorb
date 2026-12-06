@@ -5,6 +5,8 @@ import SwiftUI
 /// it to its home screen.
 struct PhoneView: View {
     @EnvironmentObject var model: AppModel
+    /// The link and its QR code, looked up when the popover opens rather than on every render.
+    @State private var link: (url: String, qr: NSImage)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -14,8 +16,7 @@ struct PhoneView: View {
             .toggleStyle(.switch)
 
             if model.phoneAccessEnabled {
-                if let phone = model.phoneLink(), let url = phone.url,
-                   let png = phone.qrPNG, let qr = NSImage(data: png) {
+                if case let (url, qr)? = link {
                     Image(nsImage: qr)
                         .interpolation(.none)
                         .resizable()
@@ -34,11 +35,8 @@ struct PhoneView: View {
                         Text(url).font(.caption.monospaced()).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Spacer(minLength: 4)
-                        Button("Copy Link") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(url, forType: .string)
-                        }
-                        .controlSize(.small)
+                        Button("Copy Link") { AppModel.copyToPasteboard(url) }
+                            .controlSize(.small)
                     }
                 } else {
                     Label("This Mac isn't on a network. Connect to Wi-Fi to get a link.", systemImage: "wifi.slash")
@@ -52,5 +50,18 @@ struct PhoneView: View {
         }
         .padding(16)
         .frame(width: 320)
+        .task(id: model.phoneAccessEnabled) {
+            // Looked at again every few seconds while open, so the code follows the Mac to another network.
+            while !Task.isCancelled {
+                let phone = model.phoneLink()
+                if phone?.url != link?.url {
+                    link = phone.flatMap { p in
+                        guard let url = p.url, let qr = p.qrPNG.flatMap(NSImage.init(data:)) else { return nil }
+                        return (url, qr)
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
     }
 }

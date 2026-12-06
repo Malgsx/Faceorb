@@ -9,7 +9,7 @@ struct EnrollView: View {
     var compact = false
 
     var body: some View {
-        let people = model.people
+        let picked = Set(model.lib.references.filter(\.positive).compactMap(\.faceID))
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -31,8 +31,9 @@ struct EnrollView: View {
                 }
 
                 LazyVGrid(columns: gridColumns, spacing: compact ? 12 : 16) {
-                    ForEach(people) { person in
-                        PersonTile(person: person, picked: isPicked(person), size: compact ? 72 : 104) {
+                    ForEach(model.people) { person in
+                        PersonTile(person: person, picked: person.faceIDs.contains(where: picked.contains),
+                                   size: compact ? 72 : 104) {
                             model.enroll(cluster: person)
                             model.section = .bucket(.review)
                         }
@@ -48,11 +49,6 @@ struct EnrollView: View {
         compact
             ? Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
             : [GridItem(.adaptive(minimum: 120), spacing: 16)]
-    }
-
-    private func isPicked(_ c: PeopleClusterer.Cluster) -> Bool {
-        let picked = Set(model.lib.references.filter(\.positive).compactMap(\.faceID))
-        return c.faceIDs.contains(where: picked.contains)
     }
 
     private func addSelfies() {

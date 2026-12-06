@@ -1,7 +1,6 @@
 # Usage: python3 embed_reference.py <album-dir> <models-dir with yunet.onnx + sface.onnx> <out faces.json>
 # Python twin of the app pipeline. YuNet stands in for Apple Vision (not available off-Mac);
 # alignment, preprocessing and SFace are identical to FaceOrbCore/FaceOrbKit.
-# Reference pipeline: YuNet (stand-in for Apple Vision) -> 5-pt similarity align -> SFace via ORT.
 import sys, json, numpy as np, cv2, onnxruntime as ort
 from pathlib import Path
 ort.set_default_logger_severity(3)
@@ -9,7 +8,6 @@ album, models, out = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 DST = np.array([[38.2946,51.6963],[73.5318,51.5014],[56.0252,71.7366],[41.5493,92.3655],[70.7299,92.2041]])
 def umeyama(src, dst):
     mu_s, mu_d = src.mean(0), dst.mean(0); s0, d0 = src-mu_s, dst-mu_d
-    var = (s0**2).sum()/len(src)
     # closed form 2D similarity: a = sum(s.d)/sum|s|^2, b = sum(s x d)/sum|s|^2
     n = (s0**2).sum()
     a = (s0[:,0]*d0[:,0] + s0[:,1]*d0[:,1]).sum()/n

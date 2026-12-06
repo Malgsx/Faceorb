@@ -12,13 +12,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBar: StatusBarController?
 
     override init() {
-        windows = AppWindows(model: model, updater: updater)
+        windows = AppWindows(model: model)
         super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The icon first; the library, the web app and any unfinished scan follow in the background.
         statusBar = StatusBarController(model: model, updater: updater, windows: windows)
-        model.resumePendingScan()
+        model.start()
         // `faceorb` passes --show so a cold start opens the dropdown too. show() waits until the item is placed.
         if CommandLine.arguments.contains("--show") { statusBar?.show() }
     }
@@ -27,6 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         statusBar?.show()
         return false
+    }
+
+    /// Changes are saved a moment after they're made; write the last of them before quitting.
+    func applicationWillTerminate(_ notification: Notification) {
+        model.flushSave()
     }
 }
 
@@ -37,22 +43,17 @@ final class AppWindows: ObservableObject {
     /// Set by the status bar: hides the dropdown (unless pinned) so a window it opens isn't covered.
     var closeDropdown: () -> Void = {}
     private let model: AppModel
-    private let updater: Updater
     private var window: NSWindow?
 
-    init(model: AppModel, updater: Updater) {
+    init(model: AppModel) {
         self.model = model
-        self.updater = updater
     }
 
     func showReview(_ section: ReviewSection? = nil) {
         if let section { model.section = section }
         if !dropdownPinned { closeDropdown() }
         if window == nil {
-            let controller = NSHostingController(rootView: ReviewWindow()
-                .environmentObject(model)
-                .environmentObject(updater)
-                .environmentObject(self))
+            let controller = NSHostingController(rootView: ReviewWindow().environmentObject(model))
             // The window keeps the size the user gives it instead of following its content.
             controller.sizingOptions = []
             let w = NSWindow(contentViewController: controller)
@@ -94,6 +95,15 @@ final class StatusBarController: NSObject {
     private var resignObserver: NSObjectProtocol?
     private var cancellables = Set<AnyCancellable>()
     private var sizeObservation: NSKeyValueObservation?
+    /// What the icon and its label were last drawn from, so unrelated model changes don't redraw them.
+    private var shownIcon: IconState?
+    private var shownLabel: String?
+
+    private struct IconState: Equatable {
+        var activity: AppModel.Activity
+        var count: Int
+        var update: Bool
+    }
 
     init(model: AppModel, updater: Updater, windows: AppWindows) {
         self.model = model
@@ -118,13 +128,19 @@ final class StatusBarController: NSObject {
 
     private func refreshIcon() {
         let activity = model.activity
-        let count = model.count(.review)
-        let update = updater.updateAvailable
+        // The count is only shown (and read out) while idle.
+        let state = IconState(activity: activity, count: activity.isBusy ? 0 : model.count(.review),
+                              update: updater.updateAvailable)
+        guard state != shownIcon else { return }
+        shownIcon = state
         item.button?.image = OrbIcon.image(progress: activity.isBusy ? .some(activity.fraction) : nil,
-                                           count: activity.isBusy ? 0 : count,
-                                           update: update)
-        item.button?.setAccessibilityLabel(activity.isBusy ? activity.label
-            : "FaceOrb, \(count) photos to review\(update ? ", update available" : "")")
+                                           count: state.count, update: state.update)
+        let label = activity.isBusy ? activity.label
+            : "FaceOrb, \(state.count) photos to review\(state.update ? ", update available" : "")"
+        if label != shownLabel {
+            shownLabel = label
+            item.button?.setAccessibilityLabel(label)
+        }
     }
 
     /// Waits (up to ~2 s) for the status item to be placed, so a show right after launch isn't positioned off screen.
@@ -214,6 +230,7 @@ final class StatusBarController: NSObject {
         resizePanel()
         position(p)
         updater.check()
+        model.refreshFolderChecks()
         NSApp.activate(ignoringOtherApps: true)
         p.makeKeyAndOrderFront(nil)
         item.button?.highlight(true)

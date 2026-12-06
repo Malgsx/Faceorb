@@ -10,11 +10,18 @@ struct ExportSheet: View {
     @State private var options = ExportOptions()
     @State private var destination = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
         ?? URL(fileURLWithPath: NSHomeDirectory())
+    // Which photos, their sizes on disk and the free space: worked out in the background when a
+    // choice that affects them changes, not while the quality slider moves or the folder name is typed.
+    @State private var items: [ExportItem] = []
+    @State private var needed: Int64 = 0
+    @State private var free: Int64?
+
+    private struct PlanInputs: Equatable {
+        var scope: ExportOptions.Scope, naming: ExportOptions.Naming, format: ExportOptions.Format
+        var maxPixel: Int?, destination: URL, library: Int
+    }
 
     var body: some View {
-        let items = model.exportPlan(options)
-        let needed = ExportPlanner.estimatedBytes(items, options)
-        let free = DiskCheck.freeBytes(at: destination)
         let tooFull = free.map { $0 < needed + DiskCheck.safetyMargin } ?? false
 
         VStack(alignment: .leading, spacing: 0) {
@@ -44,7 +51,7 @@ struct ExportSheet: View {
                 }
                 LabeledContent("Save to") {
                     HStack {
-                        Text(destination.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                        Text((destination.path as NSString).abbreviatingWithTildeInPath)
                             .lineLimit(1).truncationMode(.middle)
                         Button("Choose…", action: chooseFolder)
                     }
@@ -89,6 +96,16 @@ struct ExportSheet: View {
         }
         .frame(width: 520)
         .onAppear { options = model.exportOptions }
+        .task(id: PlanInputs(scope: options.scope, naming: options.naming, format: options.format,
+                             maxPixel: options.maxPixel, destination: destination, library: model.revision)) {
+            let lib = model.lib, matches = model.matches, options = options, destination = destination
+            let plan = await Task.detached(priority: .userInitiated) {
+                let items = ExportPlanner.plan(lib, options, matches: matches)
+                return (items, ExportPlanner.estimatedBytes(items, options), DiskCheck.freeBytes(at: destination))
+            }.value
+            guard !Task.isCancelled else { return }
+            (items, needed, free) = plan
+        }
     }
 
     private func chooseFolder() {

@@ -47,7 +47,7 @@ struct OrbPopover: View {
                 case .review: ReviewCardTab(go: { tab = $0 })
                 case .photos: PhotosTab()
                 case .you: EnrollView(compact: true)
-                case .privacy: PrivacySettings(showCutoffs: true)
+                case .privacy: PrivacySettings()
                 }
             }
             .frame(height: 400)
@@ -139,7 +139,7 @@ struct OrbPopover: View {
 
     private var footer: some View {
         HStack(spacing: 14) {
-            Button { open(model.isEnrolled ? .bucket(.review) : .people) } label: { Label("Window", systemImage: "macwindow") }
+            Button { windows.showReview(model.isEnrolled ? .bucket(.review) : .people) } label: { Label("Window", systemImage: "macwindow") }
                 .disabled(model.lib.photos.isEmpty)
                 .help("Open the full review window")
             Button { model.openWebApp() } label: { Label("Browser", systemImage: "safari") }
@@ -165,14 +165,11 @@ struct OrbPopover: View {
     private var headline: String {
         if model.activity.isBusy { return model.activity.label }
         if let e = model.lastError { return e }
+        if !model.loaded { return "Opening your library…" }
         if model.lib.photos.isEmpty { return "Paste an album link or add photos to start." }
         if !model.isEnrolled { return "\(model.lib.photos.count) photos scanned. Show FaceOrb who you are." }
         let r = model.count(.review)
         return r > 0 ? "\(r) photos need a quick yes or no." : "All sorted. \(model.count(.mine)) photos of you."
-    }
-
-    private func open(_ section: ReviewSection) {
-        windows.showReview(section)
     }
 }
 
@@ -193,6 +190,7 @@ struct HomeTab: View {
     }
 
     var body: some View {
+        let albums = model.albumRows
         VStack(alignment: .leading, spacing: 16) {
             if !model.lib.photos.isEmpty {
                 HStack(spacing: 8) {
@@ -216,13 +214,13 @@ struct HomeTab: View {
                 addAlbum
             }
 
-            if !model.albumRows.isEmpty || !model.lib.exports.isEmpty {
+            if !albums.isEmpty || !model.lib.exports.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        if !model.albumRows.isEmpty {
+                        if !albums.isEmpty {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Albums").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
-                                ForEach(model.albumRows) { row in albumRow(row) }
+                                ForEach(albums) { row in albumRow(row) }
                             }
                         }
                         if !model.lib.exports.isEmpty {
@@ -519,7 +517,7 @@ struct ReviewCardTab: View {
                     .padding(10)
                     .help("The face FaceOrb matched")
                 }
-                Text("Is this you? \(Int((max(match.score, 0) * 100).rounded()))% match · \(model.count(.review)) left")
+                Text("Is this you? \(match.score.matchPercent)% match · \(model.count(.review)) left")
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
                 HStack(spacing: 12) {
@@ -544,10 +542,8 @@ struct ReviewCardTab: View {
                     image = nil
                     face = nil
                     image = await ThumbnailCache.shared.thumbnail(path: photo.localPath, maxPixel: 900)
-                    if let fid = match.bestFaceID, let f = model.face(fid) {
-                        face = await ThumbnailCache.shared.face(path: photo.localPath, box: f.box)
-                    } else {
-                        face = nil
+                    if let box = model.bestFaceBox(match) {
+                        face = await ThumbnailCache.shared.face(path: photo.localPath, box: box)
                     }
                 }
             } else {
@@ -591,8 +587,9 @@ struct PhotosTab: View {
                     // Four equal columns that fill the fixed dropdown width; square cells.
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
                         ForEach(items, id: \.0.id) { photo, match in
-                            PhotoCell(photo: photo, match: match, bucket: bucket, selected: false,
-                                      verdict: model.lib.verdicts[photo.id], height: Self.cell)
+                            PhotoCell(model: model, photo: photo, match: match, bucket: bucket, selected: false,
+                                      height: Self.cell)
+                                .equatable()
                                 .frame(height: Self.cell)
                         }
                     }
@@ -639,14 +636,14 @@ extension Bucket {
     }
 }
 
-/// The orb: a glassy sphere with a face, whose rim spins while FaceOrb is working.
 /// A spinning chrome ball: its reflections turn slowly, faster while FaceOrb is working.
 struct Orb: View {
     var busy: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { context in
+        // 30 frames a second is plenty for a slow turn, and half the drawing of the display's rate.
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
             let seconds = context.date.timeIntervalSinceReferenceDate
             ball(turn: reduceMotion ? 0.1 : (seconds / (busy ? 1.5 : 8)).truncatingRemainder(dividingBy: 1))
         }

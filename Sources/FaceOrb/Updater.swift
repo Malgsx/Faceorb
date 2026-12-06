@@ -46,8 +46,8 @@ final class Updater: ObservableObject {
         releaseURL = sourceDir != nil ? nil : (bundle.object(forInfoDictionaryKey: "FaceOrbUpdateURL") as? String).flatMap(URL.init(string:))
         guard canUpdate else { return }
         check()
-        // A checkout is cheap to check; the published version is on GitHub, so ask it less often.
-        timer = Timer.scheduledTimer(withTimeInterval: sourceDir != nil ? 60 : 1800, repeats: true) { [weak self] _ in
+        // Only so the menu bar icon's update dot appears by itself: opening the dropdown checks too.
+        timer = Timer.scheduledTimer(withTimeInterval: sourceDir != nil ? 900 : 1800, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.check() }
         }
     }

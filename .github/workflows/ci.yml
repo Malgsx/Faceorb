@@ -21,6 +21,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
+      # Caches are per toolchain and per chip, so an Intel retry (older Xcode) never gets Apple
+      # silicon build products. A miss or a failed restore just means a full build.
+      - name: Cache keys
+        id: keys
+        run: |
+          echo "toolchain=$(swift --version 2>&1 | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "model=$(sed -n 's/^MODEL_SHA256=//p' scripts/build-app.sh)" >> "$GITHUB_OUTPUT"
+      - name: Cache the Swift build folder
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.toolchain }}-${{ hashFiles('Package.resolved') }}
+      # build-app.sh downloads the model only when it's missing, and checks its sha256 either way.
+      - name: Cache the SFace model
+        uses: actions/cache@v4
+        with:
+          path: Resources/face_recognition_sface_2021dec.onnx
+          key: sface-${{ steps.keys.outputs.model }}
       - name: Build the app for Apple silicon and Intel
         run: FACEORB_UNIVERSAL=1 FACEORB_RELEASE_URL="https://github.com/${{ github.repository }}/releases/download/app" scripts/build-app.sh
       - name: Test
@@ -46,9 +64,11 @@ jobs:
   linux:
     name: Core and web tests (Linux)
     runs-on: ubuntu-latest
-    container: swift:latest
+    container: swift:6.4.2   # the version in .swift-version; the first step fails if they differ
     steps:
       - uses: actions/checkout@v4
+      - name: Check the toolchain matches .swift-version
+        run: swift --version 2>&1 | grep -F "Swift version $(cat .swift-version)"
       - run: apt-get update -qq && apt-get install -y -qq unzip
       - run: swift test
 

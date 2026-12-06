@@ -6,7 +6,7 @@ import Darwin
 #endif
 
 /// A deliberately small HTTP/1.1 server for the local web app: loopback by default (the menu bar
-/// can open it to the local network for phones), one request per connection, no TLS.
+/// can open it to the local network for phones), keep-alive connections, no TLS.
 /// Plain BSD sockets so it builds on macOS and Linux.
 public final class HTTPServer: @unchecked Sendable {
     public struct Request: Sendable {
@@ -42,6 +42,13 @@ public final class HTTPServer: @unchecked Sendable {
 
     private let handler: Handler
     private var listenFD: Int32 = -1
+    /// Bumped by `stop()`, so connections kept alive by a browser end with the listener they came from.
+    private var generation = 0
+    private let lock = NSLock()
+    /// How long a kept-alive connection may sit idle before its thread gives up on it.
+    static let idleSeconds = 8
+    /// How long a request that has started may stall between reads.
+    static let readSeconds = 15
     public private(set) var port: UInt16 = 0
     /// Uploads from phones include .zip files of whole albums.
     public var maxBodyBytes = 512 * 1024 * 1024
@@ -53,16 +60,18 @@ public final class HTTPServer: @unchecked Sendable {
     @discardableResult
     public func start(preferredPort: UInt16 = 0, lan: Bool = false) throws -> UInt16 {
         for candidate in Set([preferredPort, 0]).sorted(by: >) {
-            if let bound = try? bind(candidate, address: lan ? "0.0.0.0" : "127.0.0.1") { port = bound; break }
+            if let bound = try? listenSocket(port: candidate, address: lan ? "0.0.0.0" : "127.0.0.1") { port = bound; break }
         }
         guard listenFD >= 0 else { throw POSIXError(.EADDRINUSE) }
         let fd = listenFD
+        let generation = lock.withLock { self.generation }
         let thread = Thread { [weak self] in
             while true {
                 let client = accept(fd, nil, nil)
                 guard let server = self, server.listenFD == fd else { if client >= 0 { close(client) }; return }
-                if client < 0 { continue }
-                Thread { server.serve(client) }.start()
+                // Out of file descriptors (or similar): wait instead of spinning a core.
+                if client < 0 { usleep(50_000); continue }
+                Thread { server.serve(client, generation: generation) }.start()
             }
         }
         thread.name = "faceorb-http"
@@ -73,6 +82,7 @@ public final class HTTPServer: @unchecked Sendable {
     public func stop() {
         let fd = listenFD
         listenFD = -1
+        lock.withLock { generation += 1 }
         if fd >= 0 { shutdown(fd, Int32(SHUT_RDWR)); close(fd) }
     }
 
@@ -94,7 +104,8 @@ public final class HTTPServer: @unchecked Sendable {
         return found.sorted { ($0.name.hasPrefix("en") ? 0 : 1, $0.name) < ($1.name.hasPrefix("en") ? 0 : 1, $1.name) }.map(\.ip)
     }
 
-    private func bind(_ port: UInt16, address: String) throws -> UInt16 {
+    /// Not named `bind` or `listen`: a method with either name would hide the libc call inside the class.
+    private func listenSocket(port: UInt16, address: String) throws -> UInt16 {
         #if os(Linux)
         let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
         #else
@@ -112,7 +123,7 @@ public final class HTTPServer: @unchecked Sendable {
         addr.sin_addr.s_addr = inet_addr(address)
         let ok = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Glue.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
         guard ok == 0, listen(fd, 64) == 0 else { close(fd); throw POSIXError(.EADDRINUSE) }
@@ -125,41 +136,59 @@ public final class HTTPServer: @unchecked Sendable {
         return UInt16(bigEndian: bound.sin_port)
     }
 
-    private func serve(_ fd: Int32) {
+    /// Serves requests on one connection until the client closes it, asks to, goes idle or sends
+    /// something unreadable.
+    private func serve(_ fd: Int32, generation: Int) {
         defer { close(fd) }
-        var timeout = timeval(tv_sec: 15, tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var on: Int32 = 1
+        // Headers and body go out as separate writes; without this the second waits for an ACK.
+        setsockopt(fd, Int32(IPPROTO_TCP), TCP_NODELAY, &on, socklen_t(MemoryLayout<Int32>.size))
         #if !os(Linux)
-        var noSigPipe: Int32 = 1   // a browser closing early must not kill the app
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        // A browser closing early must not kill the app.
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         #endif
-        guard let request = readRequest(fd) else { return }
-
-        // Bridge to async: this is a plain thread, so waiting here never blocks Swift's task pool.
-        let box = ResponseBox()
-        let done = DispatchSemaphore(value: 0)
         let handler = self.handler
-        Task.detached {
-            box.value = await handler(request)
-            done.signal()
+        var buffer = Data()   // bytes read past the end of a request belong to the next one
+        var first = true
+        while let (request, wantsMore) = readRequest(fd, buffer: &buffer, idleSeconds: first ? Self.readSeconds : Self.idleSeconds) {
+            first = false
+            // Bridge to async: this is a plain thread, so waiting here never blocks Swift's task pool.
+            let box = ResponseBox()
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                box.value = await handler(request)
+                done.signal()
+            }
+            done.wait()
+            let keepAlive = wantsMore && box.value != nil && lock.withLock { self.generation } == generation
+            guard write(box.value ?? .text("error", status: 500), to: fd, keepAlive: keepAlive), keepAlive else { return }
         }
-        done.wait()
-        write(box.value ?? .text("error", status: 500), to: fd)
     }
 
     private final class ResponseBox: @unchecked Sendable { var value: Response? }
 
-    private func readRequest(_ fd: Int32) -> Request? {
-        var buffer = Data()
+    private static func setReadTimeout(_ fd: Int32, seconds: Int) {
+        var timeout = timeval(tv_sec: seconds, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    /// Reads one request, taking exactly `Content-Length` body bytes. Returns the request and whether
+    /// the client wants the connection kept open; nil on EOF, a timeout or a request it can't frame.
+    private func readRequest(_ fd: Int32, buffer: inout Data, idleSeconds: Int) -> (Request, Bool)? {
         var chunk = [UInt8](repeating: 0, count: 65536)
         let separator = Data("\r\n\r\n".utf8)
-        var headerEnd: Range<Data.Index>?
+        var headerEnd = buffer.range(of: separator)
+        var waiting = buffer.isEmpty
+        Self.setReadTimeout(fd, seconds: waiting ? idleSeconds : Self.readSeconds)
         while headerEnd == nil {
+            if buffer.count > 64 * 1024 { return nil }
             let n = recv(fd, &chunk, chunk.count, 0)
             guard n > 0 else { return nil }
+            if waiting { waiting = false; Self.setReadTimeout(fd, seconds: Self.readSeconds) }
+            // The separator may straddle two reads, so look again from just before the new bytes.
+            let from = max(buffer.startIndex, buffer.endIndex - (separator.count - 1))
             buffer.append(chunk, count: n)
-            headerEnd = buffer.range(of: separator)
-            if buffer.count > 64 * 1024 && headerEnd == nil { return nil }
+            headerEnd = buffer.range(of: separator, in: from..<buffer.endIndex)
         }
         guard let end = headerEnd, let head = String(data: buffer[..<end.lowerBound], encoding: .utf8) else { return nil }
         var lines = head.components(separatedBy: "\r\n")
@@ -170,67 +199,78 @@ public final class HTTPServer: @unchecked Sendable {
             guard let colon = line.firstIndex(of: ":") else { continue }
             headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
-        var body = Data(buffer[end.upperBound...])
+        // Only Content-Length bodies: a chunked one couldn't be told apart from the next request.
+        guard headers["transfer-encoding"] == nil else { return nil }
         let length = Int(headers["content-length"] ?? "0") ?? 0
-        guard length <= maxBodyBytes else { return nil }
-        while body.count < length {
-            let n = recv(fd, &chunk, chunk.count, 0)
-            guard n > 0 else { return nil }
-            body.append(chunk, count: n)
+        guard length >= 0, length <= maxBodyBytes else { return nil }
+
+        var body: Data
+        let buffered = buffer.endIndex - end.upperBound
+        if buffered >= length {
+            body = Data(buffer[end.upperBound..<(end.upperBound + length)])
+            buffer = Data(buffer[(end.upperBound + length)...])
+        } else {
+            body = Data()
+            body.reserveCapacity(length)
+            body.append(buffer[end.upperBound...])
+            buffer = Data()
+            while body.count < length {
+                let n = recv(fd, &chunk, min(chunk.count, length - body.count), 0)
+                guard n > 0 else { return nil }
+                body.append(chunk, count: n)
+            }
         }
+
         let target = String(parts[1])
         let comps = URLComponents(string: target)
         var query: [String: String] = [:]
         for item in comps?.queryItems ?? [] { query[item.name] = item.value ?? "" }
-        return Request(method: String(parts[0]), path: comps?.path ?? target, query: query, headers: headers, body: body)
+        let connection = headers["connection"]?.lowercased() ?? ""
+        let keepAlive = parts.count >= 3 && parts[2] == "HTTP/1.1" && !connection.contains("close")
+        return (Request(method: String(parts[0]), path: comps?.path ?? target, query: query, headers: headers, body: body), keepAlive)
     }
 
-    private func write(_ r: Response, to fd: Int32) {
+    /// Sends the headers, then the body straight from its own buffer. False when the client is gone.
+    private func write(_ r: Response, to fd: Int32, keepAlive: Bool) -> Bool {
         var head = "HTTP/1.1 \(r.status) \(Self.reason(r.status))\r\n"
         var headers = r.headers
-        headers["Content-Length"] = String(r.body.count)
-        headers["Connection"] = "close"
+        // A 304 has no body, and its Content-Length would describe the cached copy.
+        headers["Content-Length"] = r.status == 304 ? nil : String(r.body.count)
+        headers["Connection"] = keepAlive ? "keep-alive" : "close"
         headers["X-Content-Type-Options"] = "nosniff"
         headers["Referrer-Policy"] = "no-referrer"
         for (k, v) in headers { head += "\(k): \(v)\r\n" }
         head += "\r\n"
-        var out = Data(head.utf8)
-        out.append(r.body)
-        out.withUnsafeBytes { raw in
+        guard Self.sendAll(Data(head.utf8), to: fd) else { return false }
+        return r.status == 304 || r.body.isEmpty || Self.sendAll(r.body, to: fd)
+    }
+
+    private static func sendAll(_ data: Data, to fd: Int32) -> Bool {
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return true }
             var sent = 0
             while sent < raw.count {
                 #if os(Linux)
-                let n = send(fd, raw.baseAddress! + sent, raw.count - sent, Int32(MSG_NOSIGNAL))
+                let n = send(fd, base + sent, raw.count - sent, Int32(MSG_NOSIGNAL))
                 #else
-                let n = send(fd, raw.baseAddress! + sent, raw.count - sent, 0)
+                let n = send(fd, base + sent, raw.count - sent, 0)
                 #endif
-                if n <= 0 { return }
+                if n <= 0 { return false }
                 sent += n
             }
+            return true
         }
     }
 
     static func reason(_ status: Int) -> String {
         switch status {
         case 200: "OK"
-        case 204: "No Content"
         case 302: "Found"
+        case 304: "Not Modified"
         case 400: "Bad Request"
         case 403: "Forbidden"
         case 404: "Not Found"
-        case 409: "Conflict"
         default: "Error"
         }
-    }
-}
-
-/// `bind` is shadowed by our method name inside the class.
-private enum Glue {
-    static func bind(_ fd: Int32, _ addr: UnsafePointer<sockaddr>, _ len: socklen_t) -> Int32 {
-        #if canImport(Glibc)
-        Glibc.bind(fd, addr, len)
-        #else
-        Darwin.bind(fd, addr, len)
-        #endif
     }
 }

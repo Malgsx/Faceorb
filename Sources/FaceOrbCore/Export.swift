@@ -80,8 +80,9 @@ public struct ExportItem: Sendable, Hashable {
 
 public enum ExportPlanner {
     /// Which photos to write and what to call them. Names are unique and safe for any file system.
-    public static func plan(_ lib: Library, _ options: ExportOptions) -> [ExportItem] {
-        let matches = Matcher.match(lib)
+    /// Pass `matches` when the caller already has `Matcher.match(lib)` for this exact library.
+    public static func plan(_ lib: Library, _ options: ExportOptions, matches: [String: PhotoMatch]? = nil) -> [ExportItem] {
+        let matches = matches ?? Matcher.match(lib)
         let photos = lib.photos.filter { p in
             guard let b = matches[p.id]?.bucket else { return false }
             return b == .mine || (options.scope == .mineAndReview && b == .review)
