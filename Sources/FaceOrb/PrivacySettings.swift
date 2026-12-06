@@ -19,7 +19,7 @@ struct PrivacySettings: View {
                         Spacer()
                         if updater.updateAvailable {
                             Button("Update") { updater.update() }
-                                .buttonStyle(.borderedProminent)
+                                .orbGlassButton(prominent: true)
                                 .disabled(updater.state == .updating || model.activity.isBusy)
                         }
                     }

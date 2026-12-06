@@ -20,8 +20,10 @@ struct EnrollView: View {
                 }
                 HStack {
                     Button { addSelfies() } label: { Label("Add selfies…", systemImage: "person.crop.square.badge.camera") }
+                        .orbGlassButton()
                     if model.isEnrolled {
                         Button("Start over", role: .destructive) { model.forgetMe() }
+                            .orbGlassButton()
                     }
                 }
 

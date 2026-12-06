@@ -53,7 +53,7 @@ struct ExportSheet: View {
                     HStack {
                         Text((destination.path as NSString).abbreviatingWithTildeInPath)
                             .lineLimit(1).truncationMode(.middle)
-                        Button("Choose…", action: chooseFolder)
+                        Button("Choose…", action: chooseFolder).orbGlassButton()
                     }
                 }
                 TextField("In a new folder named", text: $options.subfolder)
@@ -77,24 +77,31 @@ struct ExportSheet: View {
                     Text("Resized copies are re-encoded in the original format.").font(.caption).foregroundStyle(.secondary)
                 }
             }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .orbGlassCard()
             .padding(.horizontal, 20)
 
             HStack {
                 if let last = model.lastExport, !last.files.isEmpty {
                     Button("Delete last saved copies (\(last.files.count))", role: .destructive) { model.deleteLastExport() }
+                        .orbGlassButton()
                 }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).orbGlassButton()
                 Button("Save \(items.count) photos") {
                     model.export(options, to: destination)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
+                .orbGlassButton(prominent: true)
                 .disabled(items.isEmpty || tooFull || model.activity.isBusy)
             }
+            .buttonBorderShape(.capsule)
             .padding(20)
         }
-        .frame(width: 520)
+        .frame(width: 560)
+        .orbMono()
         .onAppear { options = model.exportOptions }
         .task(id: PlanInputs(scope: options.scope, naming: options.naming, format: options.format,
                              maxPixel: options.maxPixel, destination: destination, library: model.revision)) {

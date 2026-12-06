@@ -29,17 +29,14 @@ struct OrbPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header.padding([.horizontal, .top], 16).padding(.bottom, 10)
+            header
+                .padding(10)
+                .orbGlassCard()
+                .padding([.horizontal, .top], 12).padding(.bottom, 10)
             updateBanner
-            Picker("", selection: $tab) {
-                ForEach(Tab.allCases) { t in
-                    Label(t.rawValue, systemImage: t.symbol).tag(t)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
+            OrbPillBar(items: Tab.allCases.map { .init(value: $0, title: $0.rawValue, symbol: $0.symbol) }, selection: $tab)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
             Divider()
             Group {
                 switch tab {
@@ -55,6 +52,7 @@ struct OrbPopover: View {
             footer.padding(.horizontal, 16).padding(.vertical, 10)
         }
         .frame(width: 420)
+        .orbMono()
     }
 
     @ViewBuilder private var updateBanner: some View {
@@ -70,7 +68,7 @@ struct OrbPopover: View {
                         .layoutPriority(1)
                     Spacer(minLength: 8)
                     Button("Update") { updater.update() }
-                        .buttonStyle(.borderedProminent)
+                        .orbGlassButton(prominent: true)
                         .controlSize(.small)
                         .disabled(model.activity.isBusy)
                         .help(model.activity.isBusy ? "Waiting for the current task to finish." : "Rebuild FaceOrb and reopen it")
@@ -96,9 +94,11 @@ struct OrbPopover: View {
                             Spacer(minLength: 0)
                             if updater.rebuilds {
                                 Button("Show Log") { NSWorkspace.shared.open(updater.logURL) }
+                                    .orbGlassButton()
                                     .controlSize(.small)
                             }
                             Button("Try Again") { updater.update() }
+                                .orbGlassButton()
                                 .controlSize(.small)
                             Button { updater.dismissError() } label: { Image(systemName: "xmark") }
                                 .buttonStyle(.borderless)
@@ -116,8 +116,8 @@ struct OrbPopover: View {
     private func banner<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         HStack(spacing: 8) { content() }
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-            .padding(.horizontal, 16)
+            .orbGlassCard(cornerRadius: 10)
+            .padding(.horizontal, 12)
             .padding(.bottom, 10)
     }
 
@@ -132,22 +132,28 @@ struct OrbPopover: View {
             }
             Spacer(minLength: 0)
             if model.activity.isBusy {
-                Button("Stop") { model.cancel() }.controlSize(.small)
+                Button("Stop") { model.cancel() }.orbGlassButton().controlSize(.small)
             }
         }
     }
 
     private var footer: some View {
         HStack(spacing: 14) {
-            Button { windows.showReview(model.isEnrolled ? .bucket(.review) : .people) } label: { Label("Window", systemImage: "macwindow") }
-                .disabled(model.lib.photos.isEmpty)
-                .help("Open the full review window")
-            Button { model.openWebApp() } label: { Label("Browser", systemImage: "safari") }
-                .disabled(!model.webAppEnabled)
-                .help(model.webAppEnabled ? "Open FaceOrb in your browser on this Mac" : "Turn on the web app in Privacy")
-            Button { showPhone.toggle() } label: { Label("Phone", systemImage: "iphone") }
-                .help("Open FaceOrb on your phone with a QR code")
-                .popover(isPresented: $showPhone, arrowEdge: .bottom) { PhoneView().environmentObject(model) }
+            // The three places FaceOrb opens in are glass pills; the utilities after them stay plain icons.
+            HStack(spacing: 6) {
+                Button { windows.showReview(model.isEnrolled ? .bucket(.review) : .people) } label: { Label("Window", systemImage: "macwindow") }
+                    .disabled(model.lib.photos.isEmpty)
+                    .help("Open the full review window")
+                Button { model.openWebApp() } label: { Label("Browser", systemImage: "safari") }
+                    .disabled(!model.webAppEnabled)
+                    .help(model.webAppEnabled ? "Open FaceOrb in your browser on this Mac" : "Turn on the web app in Privacy")
+                Button { showPhone.toggle() } label: { Label("Phone", systemImage: "iphone") }
+                    .help("Open FaceOrb on your phone with a QR code")
+                    .popover(isPresented: $showPhone, arrowEdge: .bottom) { PhoneView().environmentObject(model) }
+            }
+            .orbGlassButton()
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
             Spacer()
             Button { windows.dropdownPinned.toggle() } label: { Image(systemName: windows.dropdownPinned ? "pin.fill" : "pin") }
                 .help(windows.dropdownPinned ? "Unpin: close when clicking other apps" : "Keep open while using other apps")
@@ -200,11 +206,12 @@ struct HomeTab: View {
                 }
                 if model.isEnrolled && model.count(.mine) > 0 {
                     Button { saveMyPhotos() } label: { Label("Save my photos…", systemImage: "square.and.arrow.down") }
+                        .orbGlassButton()
                         .disabled(model.activity.isBusy)
                 }
                 if !model.isEnrolled {
                     Button { go(.you) } label: { Label("Pick yourself to start sorting", systemImage: "person.crop.circle.badge.questionmark") }
-                        .buttonStyle(.borderedProminent)
+                        .orbGlassButton(prominent: true)
                 }
             }
 
@@ -269,6 +276,7 @@ struct HomeTab: View {
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(importLink)
             Button("Import", action: importLink)
+                .orbGlassButton()
                 .disabled(link.isEmpty || model.activity.isBusy)
         }
         AddPhotosArea(targeted: dropTargeted, busy: model.activity.isBusy, choose: chooseItems)
@@ -292,18 +300,19 @@ struct HomeTab: View {
             HStack {
                 Spacer()
                 Button("Cancel") { clearing = nil }
+                    .orbGlassButton()
                     .keyboardShortcut(.cancelAction)
                 Button(request.source == nil ? "Clear Photos" : "Remove", role: .destructive) {
                     model.clearPhotos(sources: request.source.map { [$0] }, keepMe: !forgetMeToo)
                     clearing = nil
                 }
-                .buttonStyle(.borderedProminent)
+                .orbGlassButton(prominent: true)
                 .tint(.red)
             }
             .controlSize(.small)
         }
         .padding(10)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+        .orbGlassCard(cornerRadius: 10)
     }
 
     private func albumRow(_ row: AppModel.AlbumRow) -> some View {
@@ -478,7 +487,7 @@ struct ReviewCardTab: View {
                 } description: {
                     Text("Pick yourself first, then FaceOrb will ask about the photos it isn't sure of.")
                 } actions: {
-                    Button("Pick yourself") { go(.you) }
+                    Button("Pick yourself") { go(.you) }.orbGlassButton(prominent: true)
                 }
             } else if let next = model.nextReview {
                 let (photo, match) = next
@@ -523,10 +532,12 @@ struct ReviewCardTab: View {
                 HStack(spacing: 12) {
                     Button { decide(photo.id, .rejected) } label: { Label("Not me", systemImage: "xmark").frame(maxWidth: .infinity) }
                         .keyboardShortcut("r", modifiers: [])
+                        .orbGlassButton()
                     Button { decide(photo.id, .approved) } label: { Label("That's me", systemImage: "checkmark").frame(maxWidth: .infinity) }
                         .keyboardShortcut("a", modifiers: [])
-                        .buttonStyle(.borderedProminent)
+                        .orbGlassButton(prominent: true)
                 }
+                .buttonBorderShape(.capsule)
                 .controlSize(.large)
                 .padding(.top, 2)
                 HStack {
@@ -575,10 +586,9 @@ struct PhotosTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $bucket) {
-                ForEach([Bucket.mine, .review, .others], id: \.self) { b in Text("\(b.title) \(model.count(b))").tag(b) }
-            }
-            .pickerStyle(.segmented).labelsHidden().padding(12)
+            OrbPillBar(items: [Bucket.mine, .review, .others].map { .init(value: $0, title: "\($0.title) \(model.count($0))") },
+                       selection: $bucket)
+                .padding(12)
             let items = model.photos(in: bucket)
             if items.isEmpty {
                 ContentUnavailableView(bucket == .mine ? "No photos of you yet" : "Nothing here", systemImage: bucket.symbol)
@@ -613,7 +623,8 @@ struct CountChip: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
-            .background(bucket.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .orbGlass(in: RoundedRectangle(cornerRadius: 10, style: .continuous), interactive: true, tint: bucket.tint.opacity(0.18))
         }
         .buttonStyle(.plain)
     }

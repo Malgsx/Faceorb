@@ -47,6 +47,7 @@ struct ReviewWindow: View {
         }
         .overlay(alignment: .bottom) { NoticeBanner() }
         .sheet(isPresented: $model.showExportSheet) { ExportSheet().environmentObject(model) }
+        .orbMono()
     }
 
     private func exportCSV() {
@@ -87,12 +88,12 @@ struct NoticeBanner: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .frame(maxWidth: 560)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .orbGlassCard()
             .padding(.bottom, 16)
         } else if let notice = model.notice {
             Text(notice)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(.thinMaterial, in: Capsule())
+                .orbGlass()
                 .padding(.bottom, 16)
                 .task(id: notice) {
                     try? await Task.sleep(nanoseconds: 3_500_000_000)
@@ -117,8 +118,6 @@ struct PhotoGrid: View {
     var body: some View {
         let items = model.photos(in: bucket)
         VStack(spacing: 0) {
-            header(count: items.count)
-            Divider()
             if items.isEmpty {
                 ContentUnavailableView(emptyTitle, systemImage: bucket.symbol, description: Text(emptyText))
             } else {
@@ -139,10 +138,11 @@ struct PhotoGrid: View {
                     .onChange(of: anchor) { if let a = anchor { proxy.scrollTo(a, anchor: .center) } }
                 }
             }
-            if selection.count > 1 {
-                Divider()
-                selectionBar(items)
-            }
+        }
+        // Both bars float on glass, and the photos scroll underneath them.
+        .safeAreaInset(edge: .top, spacing: 0) { header(count: items.count) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if selection.count > 1 { selectionBar(items) }
         }
         .focusable()
         .focused($focused)
@@ -191,10 +191,14 @@ struct PhotoGrid: View {
             if bucket == .review && count > 0 {
                 Text("Press A for me, R for not me. ⌘-click or ⇧-click to pick several.")
                     .font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.tail)
+                    .layoutPriority(-1)
             }
             ThresholdMenu()
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
+        .orbGlassCard(cornerRadius: 16)
+        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     private var emptyTitle: String {
@@ -223,17 +227,22 @@ struct PhotoGrid: View {
             Spacer()
             if anyDecided {
                 Button { model.undo(Array(selection)) } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+                    .orbGlassButton()
                     .help("Clear the decision on the selected photos (U)")
             }
             Button { act(.rejected, in: items) } label: { Label("Not me", systemImage: "xmark") }
+                .orbGlassButton()
                 .help("Mark all selected photos as not you (R)")
             Button { act(.approved, in: items) } label: { Label("That's me", systemImage: "checkmark") }
-                .buttonStyle(.borderedProminent)
+                .orbGlassButton(prominent: true)
                 .help("Mark all selected photos as you (A)")
         }
+        .buttonBorderShape(.capsule)
         .controlSize(.regular)
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(.bar)
+        .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 8)
+        .frame(maxWidth: 640)
+        .orbGlass()
+        .padding(.horizontal, 16).padding(.bottom, 12).padding(.top, 4)
     }
 
     private func select(_ id: String?) {
@@ -470,7 +479,9 @@ struct ThresholdMenu: View {
     @State private var shown = false
     var body: some View {
         Button { shown.toggle() } label: { Label("Cutoffs", systemImage: "slider.horizontal.3") }
-            .popover(isPresented: $shown) { CutoffControls().padding(16).frame(width: 320) }
+            .orbGlassButton()
+            .buttonBorderShape(.capsule)
+            .popover(isPresented: $shown) { CutoffControls().padding(16).frame(width: 340).orbMono() }
     }
 }
 
@@ -532,9 +543,13 @@ struct PhotoDetail: View {
                     .truncationMode(.middle)
                     .help(photo?.name ?? "")
                 Spacer()
-                Button("Not me") { model.decide(photoID, .rejected); close() }
-                Button("That's me") { model.decide(photoID, .approved); close() }.keyboardShortcut(.defaultAction)
-                Button("Close", action: close).keyboardShortcut(.cancelAction)
+                Group {
+                    Button("Not me") { model.decide(photoID, .rejected); close() }.orbGlassButton()
+                    Button("That's me") { model.decide(photoID, .approved); close() }.keyboardShortcut(.defaultAction)
+                        .orbGlassButton(prominent: true)
+                    Button("Close", action: close).keyboardShortcut(.cancelAction).orbGlassButton()
+                }
+                .buttonBorderShape(.capsule)
             }
             .padding(12)
             Divider()
@@ -571,6 +586,7 @@ struct PhotoDetail: View {
                 .padding(.horizontal, 20).padding(.vertical, 12)
         }
         .frame(minWidth: 760, minHeight: 600)
+        .orbMono()
         .task {
             if let p = photo { image = await ThumbnailCache.shared.thumbnail(path: p.localPath, maxPixel: 1600) }
         }

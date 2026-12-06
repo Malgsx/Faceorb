@@ -173,20 +173,12 @@ final class StatusBarController: NSObject {
         controller.sizingOptions = .preferredContentSize
         let size = controller.view.fittingSize
 
-        let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
-        effect.material = .popover
-        effect.state = .active
-        effect.blendingMode = .behindWindow
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = 10
-        effect.layer?.masksToBounds = true
-        controller.view.frame = effect.bounds
-        controller.view.autoresizingMask = [.width, .height]
-        effect.addSubview(controller.view)
+        // Liquid Glass on macOS 26, the popover material before that.
+        let backing = OrbGlassPanel.backing(for: controller.view, size: size)
 
         let p = DropdownPanel(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
-        p.contentView = effect
+        p.contentView = backing
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true

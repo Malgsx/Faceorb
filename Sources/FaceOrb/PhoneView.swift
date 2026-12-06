@@ -31,11 +31,16 @@ struct PhoneView: View {
                     }
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .orbGlassCard(cornerRadius: 10)
                     HStack {
                         Text(url).font(.caption.monospaced()).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Spacer(minLength: 4)
                         Button("Copy Link") { AppModel.copyToPasteboard(url) }
+                            .orbGlassButton()
+                            .buttonBorderShape(.capsule)
                             .controlSize(.small)
                     }
                 } else {
@@ -49,7 +54,8 @@ struct PhoneView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
-        .frame(width: 320)
+        .frame(width: 340)
+        .orbMono()
         .task(id: model.phoneAccessEnabled) {
             // Looked at again every few seconds while open, so the code follows the Mac to another network.
             while !Task.isCancelled {

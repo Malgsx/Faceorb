@@ -468,6 +468,20 @@ public final class WebAPI: @unchecked Sendable {
         }
     }
 
+    /// Styles for the two standalone pages (offline and locked): one Liquid Glass card on the same
+    /// colour wash and monospace type as the app. One line, no single quotes or backslashes, because
+    /// the offline page embeds it in a JavaScript string.
+    static let cardCSS = #":root{color-scheme:light dark;--bg:#eef0f5;--ink:#1d1d1f;--muted:#636369;--glass:rgba(255,255,255,.6);--field:rgba(255,255,255,.55);--line:rgba(60,60,90,.14);--accent:#3a5bd9;--glow:rgba(58,91,217,.3);--spec:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 0 rgba(0,0,0,.05);--float:0 12px 36px rgba(20,24,60,.16),0 2px 6px rgba(20,24,60,.08);--m1:rgba(58,91,217,.2);--m2:rgba(175,82,222,.13)}"#
+        + #"@media (prefers-color-scheme:dark){:root{--bg:#0d0e12;--ink:#f2f2f5;--muted:#a0a0aa;--glass:rgba(30,31,38,.58);--field:rgba(255,255,255,.07);--line:rgba(255,255,255,.12);--accent:#7d97ff;--glow:rgba(125,151,255,.38);--spec:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -1px 0 rgba(0,0,0,.3);--float:0 14px 44px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35);--m1:rgba(125,151,255,.22);--m2:rgba(191,90,242,.16)}}"#
+        + #"*{box-sizing:border-box}html{background:var(--bg)}"#
+        + #"body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));color:var(--ink);font:13.5px/1.5 "JetBrains Mono","SF Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;-webkit-font-smoothing:antialiased;background:radial-gradient(60% 50% at 12% 0%,var(--m1),transparent 70%),radial-gradient(55% 45% at 92% 100%,var(--m2),transparent 70%)}"#
+        + #".card{width:100%;max-width:28rem;padding:22px;border-radius:24px;background:var(--glass);border:1px solid var(--line);box-shadow:var(--spec),var(--float);-webkit-backdrop-filter:blur(24px) saturate(185%);backdrop-filter:blur(24px) saturate(185%)}.card.c{max-width:23rem;text-align:center}"#
+        + #"h2{margin:0 0 8px;font-size:17px;letter-spacing:-0.015em}p{margin:0 0 16px;color:var(--muted)}p b{color:var(--ink)}form{display:flex;gap:8px;margin:0}"#
+        + #"input{flex:1;min-width:0;padding:9px 14px;font:inherit;font-size:16px;color:inherit;border:1px solid var(--line);border-radius:999px;background:var(--field);box-shadow:var(--spec)}"#
+        + #"button{padding:9px 18px;font:inherit;font-weight:600;border:0;border-radius:999px;background:var(--accent);color:#fff;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 4px 14px var(--glow);transition:transform .15s ease}button:active{transform:scale(.97)}"#
+        + #"@media (prefers-reduced-transparency:reduce){:root{--glass:#fff;--field:#f1f2f6}body{background:none}.card{-webkit-backdrop-filter:none;backdrop-filter:none}}"#
+        + #"@media (prefers-reduced-transparency:reduce) and (prefers-color-scheme:dark){:root{--glass:#1d1d22;--field:#2a2a31}}"#
+
     static let serviceWorkerJS = #"""
     self.addEventListener("install", () => self.skipWaiting());
     self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
@@ -475,10 +489,10 @@ public final class WebAPI: @unchecked Sendable {
       if (e.request.mode !== "navigate") return;
       e.respondWith(fetch(e.request).catch(() => new Response(
         '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>FaceOrb</title>' +
-        '<body style="margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;font:15px/1.5 -apple-system,system-ui,sans-serif;background:#141416;color:#f2f2f5">' +
-        '<div style="max-width:22rem;text-align:center"><h2 style="margin:0 0 8px">FaceOrb isn\u2019t reachable</h2>' +
-        '<p style="color:#9a9aa2;margin:0 0 18px">Make sure your Mac is awake, on the same Wi-Fi, and Phone access is turned on in FaceOrb.</p>' +
-        '<button onclick="location.reload()" style="font:inherit;font-weight:600;padding:10px 20px;border-radius:10px;border:0;background:#7d97ff;color:#fff;cursor:pointer">Retry</button></div></body>',
+        '<style>\#(cardCSS)</style>' +
+        '<body><div class="card c"><h2>FaceOrb isn’t reachable</h2>' +
+        '<p>Make sure your Mac is awake, on the same Wi-Fi, and Phone access is turned on in FaceOrb.</p>' +
+        '<button onclick="location.reload()">Retry</button></div></body>',
         { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
       )));
     });
@@ -486,13 +500,15 @@ public final class WebAPI: @unchecked Sendable {
 
     static let lockedPage = #"""
     <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>FaceOrb</title>
-    <body style="font:15px/1.5 -apple-system,system-ui,sans-serif;max-width:28rem;margin:12vh auto;padding:0 1.25rem;color:#333">
+    <style>\#(cardCSS)</style>
+    <body><div class="card">
     <h2>FaceOrb is locked</h2>
     <p>On your Mac, open the web app from the FaceOrb menu bar item (<b>Browser</b>). On a phone, scan the QR code under <b>Phone</b> in the menu bar dropdown. Those links carry a key that keeps other apps, devices and websites out.</p>
-    <form id="u" style="display:flex;gap:8px;margin-top:1rem">
-      <input id="k" type="text" placeholder="Paste FaceOrb link or key" autocomplete="off" style="flex:1;padding:8px 10px;font:inherit;border:1px solid #ccc;border-radius:8px">
-      <button style="padding:8px 14px;font:inherit;font-weight:600;border:0;border-radius:8px;background:#3a5bd9;color:#fff;cursor:pointer">Unlock</button>
+    <form id="u">
+      <input id="k" type="text" placeholder="Paste FaceOrb link or key" autocomplete="off">
+      <button>Unlock</button>
     </form>
+    </div>
     <script>
     (function(){
       try {
