@@ -1,4 +1,7 @@
 Resources/*.onnx
+Resources/*.mlmodelc
+Resources/*.mlmodelc.zip
+Resources/*.mlpackage
 .build/
 build/
 *.xcodeproj

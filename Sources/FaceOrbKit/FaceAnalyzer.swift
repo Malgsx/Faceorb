@@ -1,12 +1,8 @@
 import CoreGraphics
+import CoreML
 import FaceOrbCore
 import Foundation
 import Vision
-#if canImport(OnnxRuntimeBindings)
-import OnnxRuntimeBindings
-#else
-import onnxruntime_objc
-#endif
 
 /// A face found by Apple Vision, with the five points SFace alignment needs.
 public struct DetectedFace: Sendable {
@@ -49,11 +45,10 @@ public enum FaceDetector {
     }
 }
 
-/// SFace (OpenCV Zoo, Apache-2.0) via ONNX Runtime: 112x112 aligned face -> 128-d signature.
+/// SFace (OpenCV Zoo, Apache-2.0) via Apple Core ML: 112x112 aligned face -> 128-d signature.
 public final class FaceEmbedder: @unchecked Sendable {
-    public static let modelFile = "face_recognition_sface_2021dec.onnx"
-    private let env: ORTEnv
-    private let session: ORTSession
+    public static let modelFile = "SFace.mlmodelc"
+    private let model: MLModel
 
     public enum EmbedderError: LocalizedError {
         case modelMissing, noOutput
@@ -66,34 +61,52 @@ public final class FaceEmbedder: @unchecked Sendable {
     }
 
     private static func locateModel() -> URL? {
-        if let url = Bundle.main.url(forResource: modelFile, withExtension: nil) { return url }
+        if let url = Bundle.main.url(forResource: "SFace", withExtension: "mlmodelc") { return url }
         let support = LibraryStore.defaultRoot.appendingPathComponent("models/\(modelFile)")
         return FileManager.default.fileExists(atPath: support.path) ? support : nil
     }
 
-    /// Loads the model at `modelURL`, or the one in the app bundle / Application Support when nil.
+    /// Loads the compiled Core ML model at `modelURL`, or the one in the app bundle / Application Support when nil.
     public init(modelURL: URL? = nil) throws {
         guard let modelURL = modelURL ?? Self.locateModel() else { throw EmbedderError.modelMissing }
-        env = try ORTEnv(loggingLevel: .warning)
-        let options = try ORTSessionOptions()
-        try options.setIntraOpNumThreads(2)
-        session = try ORTSession(env: env, modelPath: modelURL.path, sessionOptions: options)
+        let config = MLModelConfiguration()
+        config.computeUnits = .all
+        model = try MLModel(contentsOf: modelURL, configuration: config)
     }
 
     public func embed(_ tensor: [Float]) throws -> [Float] {
-        let data = tensor.withUnsafeBufferPointer { NSMutableData(bytes: $0.baseAddress, length: $0.count * MemoryLayout<Float>.size) }
-        let input = try ORTValue(tensorData: data, elementType: .float, shape: [1, 3, 112, 112])
-        let outputs = try session.run(withInputs: ["data": input], outputNames: ["fc1"], runOptions: nil)
-        guard let out = outputs["fc1"] else { throw EmbedderError.noOutput }
-        let raw = try out.tensorData() as Data
-        // Copy the output once, then L2-normalise it where it sits.
-        var floats = [Float](repeating: 0, count: raw.count / MemoryLayout<Float>.size)
+        let input = try MLMultiArray(shape: [1, 3, 112, 112], dataType: .float32)
+        tensor.withUnsafeBytes { src in
+            if let base = src.baseAddress {
+                memcpy(input.dataPointer, base, min(src.count, input.count * MemoryLayout<Float>.size))
+            }
+        }
+        let provider = try MLDictionaryFeatureProvider(dictionary: ["data": MLFeatureValue(multiArray: input)])
+        let outputs = try model.prediction(from: provider)
+        guard let out = outputs.featureValue(for: "fc1")?.multiArrayValue else { throw EmbedderError.noOutput }
+
+        let count = out.count
+        var floats = [Float](repeating: 0, count: count)
         var squares: Float = 0
-        floats.withUnsafeMutableBufferPointer { buf in
-            _ = raw.copyBytes(to: buf)
-            for v in buf { squares += v * v }
+        if out.dataType == .float32 && out.strides.last?.intValue == 1 {
+            let ptr = out.dataPointer.assumingMemoryBound(to: Float.self)
+            floats.withUnsafeMutableBufferPointer { buf in
+                for i in 0..<count {
+                    let v = ptr[i]
+                    buf[i] = v
+                    squares += v * v
+                }
+                let norm = squares.squareRoot()
+                if norm > 0 { for i in 0..<count { buf[i] /= norm } }
+            }
+        } else {
+            for i in 0..<count {
+                let v = out[i].floatValue
+                floats[i] = v
+                squares += v * v
+            }
             let norm = squares.squareRoot()
-            if norm > 0 { for i in buf.indices { buf[i] /= norm } }
+            if norm > 0 { for i in 0..<count { floats[i] /= norm } }
         }
         return floats
     }

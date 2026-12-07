@@ -21,16 +21,24 @@ if (( FREE_KB < 3 * 1024 * 1024 )); then
   exit 1
 fi
 
-MODEL=Resources/face_recognition_sface_2021dec.onnx
-MODEL_URL=https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx
-MODEL_SHA256=0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79
+MODEL=Resources/SFace.mlmodelc
+MODEL_ZIP=Resources/SFace.mlmodelc.zip
+MODEL_URL=https://github.com/Malgsx/Faceorb/releases/download/models/SFace.mlmodelc.zip
+MODEL_SHA256=5045b0196d199f0ebd75638f562e9f149701b509f141080822dda3d38999862d
 
-if [[ ! -f "$MODEL" ]]; then
-  echo "Downloading SFace face model (Apache-2.0, 37 MB)…"
-  curl -fL --progress-bar -o "$MODEL.tmp" "$MODEL_URL"
-  mv "$MODEL.tmp" "$MODEL"
+if [[ ! -d "$MODEL" ]]; then
+  if [[ ! -f "$MODEL_ZIP" ]]; then
+    echo "Downloading SFace Core ML model (Apache-2.0, 34 MB)…"
+    curl -fL --progress-bar -o "$MODEL_ZIP.tmp" "$MODEL_URL"
+    mv "$MODEL_ZIP.tmp" "$MODEL_ZIP"
+  fi
+  echo "$MODEL_SHA256  $MODEL_ZIP" | shasum -a 256 -c -
+  rm -rf "$MODEL.tmp"
+  mkdir -p "$MODEL.tmp"
+  ditto -x -k "$MODEL_ZIP" "$MODEL.tmp"
+  mv "$MODEL.tmp/SFace.mlmodelc" "$MODEL"
+  rm -rf "$MODEL.tmp" "$MODEL_ZIP"
 fi
-echo "$MODEL_SHA256  $MODEL" | shasum -a 256 -c -
 
 # Taken before compiling, so edits made during the build show up as a newer update.
 SOURCE_VERSION=$(scripts/source-fingerprint.sh || true)
@@ -71,15 +79,8 @@ if [[ -n "$SOURCE_VERSION" ]]; then
   fi
   plutil -insert FaceOrbSourceVersion -string "$SOURCE_VERSION" "$APP/Contents/Info.plist"
 fi
-cp "$MODEL" "$APP/Contents/Resources/"
+cp -R "$MODEL" "$APP/Contents/Resources/"
 cp Resources/AppIcon.icns Resources/MenuBarLogo.png "$APP/Contents/Resources/"
-
-# If ONNX Runtime came in as a dynamic framework, ship it inside the bundle.
-shopt -s nullglob
-for fw in "$BIN"/*.framework; do
-  cp -R "$fw" "$APP/Contents/Frameworks/"
-done
-install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/FaceOrb" 2>/dev/null || true
 
 # Ad-hoc signature so macOS will run it locally. Use a Developer ID to distribute.
 codesign --force --deep --sign - "$APP"

@@ -2,7 +2,7 @@
 import PackageDescription
 
 // FaceOrbCore and FaceOrbWeb are plain Swift (builds and tests on Linux too).
-// FaceOrbKit + the FaceOrb app need macOS (Vision, AppKit, SwiftUI, ONNX Runtime).
+// FaceOrbKit + the FaceOrb app need macOS (Vision, CoreML, AppKit, SwiftUI).
 var products: [Product] = [
     .library(name: "FaceOrbCore", targets: ["FaceOrbCore"]),
     .library(name: "FaceOrbWeb", targets: ["FaceOrbWeb"]),
@@ -18,12 +18,8 @@ var targets: [Target] = [
 
 #if os(macOS)
 products.append(.executable(name: "FaceOrb", targets: ["FaceOrb"]))
-dependencies.append(.package(url: "https://github.com/microsoft/onnxruntime-swift-package-manager", from: "1.20.0"))
 targets += [
-    .target(
-        name: "FaceOrbKit",
-        dependencies: ["FaceOrbCore", .product(name: "onnxruntime", package: "onnxruntime-swift-package-manager")]
-    ),
+    .target(name: "FaceOrbKit", dependencies: ["FaceOrbCore"]),
     .executableTarget(name: "FaceOrb", dependencies: ["FaceOrbCore", "FaceOrbKit", "FaceOrbWeb"]),
 ]
 #endif

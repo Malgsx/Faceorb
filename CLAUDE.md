@@ -6,7 +6,7 @@ face recognition, plus a local web app served by the same process. See README.md
 ## Layout
 - `Sources/FaceOrbCore`: matcher, alignment, Pixieset/folder import, store, export planning, disk checks (cross-platform)
 - `Sources/FaceOrbWeb`: loopback HTTP server, JSON API, the web page (cross-platform)
-- `Sources/FaceOrbKit`: Apple Vision detection, SFace via ONNX Runtime, ImageIO (macOS)
+- `Sources/FaceOrbKit`: Apple Vision detection, SFace via Core ML, ImageIO (macOS)
 - `Sources/FaceOrb`: the app (AppModel, dropdown, review window, export sheet, AppBackend for the web app)
 - `Sources/faceorb-sim`: headless harness (`swift run faceorb-sim`)
 
