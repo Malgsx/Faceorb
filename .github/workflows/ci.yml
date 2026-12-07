@@ -43,6 +43,8 @@ jobs:
         run: FACEORB_UNIVERSAL=1 FACEORB_RELEASE_URL="https://github.com/${{ github.repository }}/releases/download/app" scripts/build-app.sh
       - name: Test
         run: swift test
+      - name: E2E checks
+        run: scripts/e2e.sh
       - name: Check the scripts parse
         run: for f in install.sh scripts/*.sh .agents/setup .agents/resume; do bash -n "$f"; done
       - name: Package
@@ -69,8 +71,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check the toolchain matches .swift-version
         run: swift --version 2>&1 | grep -F "Swift version $(cat .swift-version)"
-      - run: apt-get update -qq && apt-get install -y -qq unzip
+      - run: apt-get update -qq && apt-get install -y -qq unzip python3
       - run: swift test
+      - name: E2E checks
+        run: scripts/e2e.sh
 
   # Publishes the app for install.sh to download: one rolling release, tag "app", moved to each
   # main commit that passes the tests. Runs on Linux, so it never waits for a Mac.
