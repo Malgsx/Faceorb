@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Keep the native macOS UI in light Liquid Glass regardless of system appearance.
+        NSApp.appearance = NSAppearance(named: .aqua)
         // The icon first; the library, the web app and any unfinished scan follow in the background.
         statusBar = StatusBarController(model: model, updater: updater, windows: windows)
         model.start()

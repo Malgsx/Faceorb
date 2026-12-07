@@ -183,7 +183,7 @@ public final class WebAPI: @unchecked Sendable {
             let manifest: [String: Any] = [
                 "name": "FaceOrb", "short_name": "FaceOrb", "id": "/", "scope": "/",
                 "start_url": "/?t=\(token)", "display": "standalone",
-                "background_color": "#141416", "theme_color": "#141416",
+                "background_color": "#eef0f5", "theme_color": "#eef0f5",
                 "icons": [
                     ["src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"],
                     ["src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"],
@@ -471,8 +471,7 @@ public final class WebAPI: @unchecked Sendable {
     /// Styles for the two standalone pages (offline and locked): one Liquid Glass card on the same
     /// colour wash and monospace type as the app. One line, no single quotes or backslashes, because
     /// the offline page embeds it in a JavaScript string.
-    static let cardCSS = #":root{color-scheme:light dark;--bg:#eef0f5;--ink:#1d1d1f;--muted:#636369;--glass:rgba(255,255,255,.6);--field:rgba(255,255,255,.55);--line:rgba(60,60,90,.14);--accent:#3a5bd9;--glow:rgba(58,91,217,.3);--spec:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 0 rgba(0,0,0,.05);--float:0 12px 36px rgba(20,24,60,.16),0 2px 6px rgba(20,24,60,.08);--m1:rgba(58,91,217,.2);--m2:rgba(175,82,222,.13)}"#
-        + #"@media (prefers-color-scheme:dark){:root{--bg:#0d0e12;--ink:#f2f2f5;--muted:#a0a0aa;--glass:rgba(30,31,38,.58);--field:rgba(255,255,255,.07);--line:rgba(255,255,255,.12);--accent:#7d97ff;--glow:rgba(125,151,255,.38);--spec:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -1px 0 rgba(0,0,0,.3);--float:0 14px 44px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35);--m1:rgba(125,151,255,.22);--m2:rgba(191,90,242,.16)}}"#
+    static let cardCSS = #":root{color-scheme:light;--bg:#eef0f5;--ink:#1d1d1f;--muted:#636369;--glass:rgba(255,255,255,.6);--field:rgba(255,255,255,.55);--line:rgba(60,60,90,.14);--accent:#3a5bd9;--glow:rgba(58,91,217,.3);--spec:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 0 rgba(0,0,0,.05);--float:0 12px 36px rgba(20,24,60,.16),0 2px 6px rgba(20,24,60,.08);--m1:rgba(58,91,217,.2);--m2:rgba(175,82,222,.13)}"#
         + #"*{box-sizing:border-box}html{background:var(--bg)}"#
         + #"body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));color:var(--ink);font:13.5px/1.5 "JetBrains Mono","SF Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;-webkit-font-smoothing:antialiased;background:radial-gradient(60% 50% at 12% 0%,var(--m1),transparent 70%),radial-gradient(55% 45% at 92% 100%,var(--m2),transparent 70%)}"#
         + #".card{width:100%;max-width:28rem;padding:22px;border-radius:24px;background:var(--glass);border:1px solid var(--line);box-shadow:var(--spec),var(--float);-webkit-backdrop-filter:blur(24px) saturate(185%);backdrop-filter:blur(24px) saturate(185%)}.card.c{max-width:23rem;text-align:center}"#
@@ -480,7 +479,6 @@ public final class WebAPI: @unchecked Sendable {
         + #"input{flex:1;min-width:0;padding:9px 14px;font:inherit;font-size:16px;color:inherit;border:1px solid var(--line);border-radius:999px;background:var(--field);box-shadow:var(--spec)}"#
         + #"button{padding:9px 18px;font:inherit;font-weight:600;border:0;border-radius:999px;background:var(--accent);color:#fff;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 4px 14px var(--glow);transition:transform .15s ease}button:active{transform:scale(.97)}"#
         + #"@media (prefers-reduced-transparency:reduce){:root{--glass:#fff;--field:#f1f2f6}body{background:none}.card{-webkit-backdrop-filter:none;backdrop-filter:none}}"#
-        + #"@media (prefers-reduced-transparency:reduce) and (prefers-color-scheme:dark){:root{--glass:#1d1d22;--field:#2a2a31}}"#
 
     static let serviceWorkerJS = #"""
     self.addEventListener("install", () => self.skipWaiting());

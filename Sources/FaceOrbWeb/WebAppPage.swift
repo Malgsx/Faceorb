@@ -15,8 +15,7 @@ enum WebAppPage {
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="FaceOrb">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#eef0f5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0d0e12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#eef0f5">
 <style>
 /* Liquid Glass: translucent surfaces that blur what is behind them, a bright rim along the top
    edge, a soft floating shadow. Type is monospace throughout. */
@@ -33,17 +32,6 @@ enum WebAppPage {
   --mono:"JetBrains Mono","SF Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
   color-scheme:light;
 }
-@media (prefers-color-scheme:dark){:root{
-  --bg:#0d0e12;--ink:#f2f2f5;--muted:#a0a0aa;--line:rgba(255,255,255,.12);--chip:rgba(255,255,255,.08);
-  --accent:#7d97ff;--mine:#3ecf7a;--review:#f0a040;--others:#8e8e93;--danger:#ff6b6b;--tile:#23242a;
-  --glass:rgba(30,31,38,.58);--glass-strong:rgba(34,35,43,.8);--glass-pill:rgba(255,255,255,.07);--glass-on:rgba(255,255,255,.16);
-  --glow:rgba(125,151,255,.38);
-  --spec:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -1px 0 rgba(0,0,0,.3);
-  --float:0 14px 44px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35);
-  --lift:0 6px 16px rgba(0,0,0,.4);
-  --shadow:0 1px 2px #0006,0 4px 14px #0004;
-  --m1:rgba(125,151,255,.22);--m2:rgba(191,90,242,.16);--m3:rgba(62,207,122,.1);--m4:rgba(240,160,64,.08);
-  color-scheme:dark}}
 *{box-sizing:border-box}
 html{background:var(--bg);-webkit-text-size-adjust:100%}
 body{margin:0;color:var(--ink);font:13.5px/1.5 "JetBrains Mono","SF Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
@@ -252,9 +240,6 @@ main{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
   body::before{display:none}
   .topbar::before,header,.cutoffs,.bulk,.toast,nav .tabs,.lb,.lb .top::before,.lb .choice{-webkit-backdrop-filter:none;backdrop-filter:none}
   .lb{background:#0b0b0c}
-}
-@media (prefers-reduced-transparency:reduce) and (prefers-color-scheme:dark){
-  :root{--glass:#1d1d22;--glass-strong:#1d1d22;--glass-pill:#2a2a31;--glass-on:#3d3d48;--chip:#2a2a31}
 }
 [hidden]{display:none!important}
 </style>
